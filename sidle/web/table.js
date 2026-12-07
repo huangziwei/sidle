@@ -1,4 +1,6 @@
 // Shared list-view (data table) for every tab — the ONE implementation of
+// sortable headers, drag-to-reorder columns, drag-to-resize column widths, and
+// the right-click column-visibility menu.
 (function () {
   const REORDER_THRESHOLD = 4; // px a header drag must travel to become a reorder
   // How long after an inline editor opens a double-click still counts as "the
@@ -86,6 +88,10 @@
       }
 
       // Body. Preserve the row currently open in an inline editor across a
+      // background re-render (a conversion-status tick, say) so an open editor
+      // isn't destroyed mid-keystroke: its live <tr> — input, caret and focus
+      // intact — is spliced back in at its new position, other rows rebuild
+      // normally.
       if (this.editing && this.editing.visKey !== this._visKey(visible)) this._cancelEdit();
       const editId = this.editing ? this.editing.id : null;
       let keptEdit = false;
@@ -142,6 +148,8 @@
       }
       tr.addEventListener("click", (e) => {
         // Click-to-edit: on an already-selected row, a plain click on an
+        // editable cell opens an inline editor instead of re-selecting
+        // (Calibre-style).
         if (this._scheduleEdit(e, item)) return;
         this.cfg.onRowClick(e, item);
       });
@@ -247,7 +255,7 @@
       td.title = "";
       td.appendChild(input);
 
-      // Commit when the user mouses down anywhere outside the field. Blur alone
+      // Commit when the user mouses down anywhere outside the field.
       const onDocDown = (ev) => {
         if (ev.target !== input && !input.contains(ev.target)) this._commitEdit();
       };

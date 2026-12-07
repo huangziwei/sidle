@@ -93,7 +93,7 @@ impl HuffCdicReader {
         }
 
         // Build mincode/maxcode indexed by code length 0..=32 (33 entries).
-        // Faithful port of calibre's `huffcdic.Reader.load_huff`:
+        // Faithful port of calibre's `huffcdic.Reader.load_huff`.
         self.mincode.push(0); // codelen 0: 0 << 32
         self.maxcode.push((1u64 << 32) - 1); // codelen 0: ((0 + 1) << 32) - 1
         for codelen in 1u32..=32 {

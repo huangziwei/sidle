@@ -30,7 +30,7 @@ pub(crate) fn parse_color(input: &mut Parser<'_, '_>) -> Option<Color> {
             "magenta" => Color::rgb(255, 0, 255),
             "gray" | "grey" => Color::rgb(128, 128, 128),
             "transparent" => Color::TRANSPARENT,
-            // `currentColor` means "the current `color` property value." We
+            // `currentColor` means "the current `color` property value."
             "currentcolor" => Color::BLACK,
             _ => return None,
         };

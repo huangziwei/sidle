@@ -725,6 +725,8 @@ pub fn encode_with_options(
 }
 
 /// Packed-RGB dispatch (`Packed555`/`Packed565`/`Packed101010`): one plane
+/// of packed words → three pre-bias channels → the standard color path with
+/// the packed depth + GUID.
 fn encode_packed(
     samples: &SamplePlanes<'_>,
     w: u32,
@@ -1018,6 +1020,7 @@ pub struct TypedInput<'a> {
 }
 
 /// [`encode_with_options`] over typed planes ([`TypedInput`]): encode 8-bit
+/// **or deep** pixels.
 pub fn encode_typed(
     input: &TypedInput<'_>,
     mode: ColorMode,
@@ -1235,6 +1238,10 @@ pub fn encode_typed(
     let gp = samples.prebias_plane(1, opts.scaled);
     let bp = samples.prebias_plane(2, opts.scaled);
     // Auto-gray, in the pre-bias domain: channels the emitted codestream
+    // could not distinguish (identical after conversion — for BD32S that is
+    // equality of the surviving high bits) carry no chroma → emit the
+    // family's gray format, mirroring the 8-bit auto-gray (and like it,
+    // suppressed by an explicit qp_plan).
     if opts.qp_plan.is_none() && rp == gp && gp == bp {
         return Ok(gray::encode_gray_prebias(
             &rp,
@@ -1516,6 +1523,8 @@ mod tests {
     #[test]
     fn lossy_roundtrip_is_a_fixpoint() {
         // Lossy correctness without an external oracle: a decoded image already
+        // sits on the quantization grid, so re-encoding it must yield a
+        // byte-identical JXR (encode∘decode∘encode is a fixpoint).
         let mut r = Lcg(0x1357_9bdf);
         let qps = [
             QpSet {
@@ -1566,7 +1575,7 @@ mod tests {
     #[test]
     fn lossy_error_grows_with_qp() {
         // Clean synthetic original with energy in every band: coarser quant ⇒
-        // strictly more error. The fixpoint test only proves self-consistency;
+        // strictly more error.
         let (w, h) = (64usize, 64usize);
         let pixels: Vec<u8> = (0..w * h)
             .map(|i| {
@@ -1845,6 +1854,8 @@ mod tests {
     #[test]
     fn rgba_lossy_fixpoint_with_alpha() {
         // encode∘decode∘encode is byte-identical with lossy QPs on both planes
+        // (alpha QP ≠ primary QP) — the quantizer-inversion discipline extended
+        // to the alpha plane.
         let mut r = Lcg(0x0ddc_0ffe_e123_4567);
         let (w, h) = (48u32, 32u32);
         let n = (w * h) as usize;
@@ -2779,7 +2790,7 @@ mod tests {
         );
     }
 
-    /// 4d: frequency mode. Same per-MB band sections routed into per-band
+    /// 4d: frequency mode.
     #[test]
     fn frequency_mode_roundtrip_and_equivalence() {
         use crate::decode::container::parse;
@@ -2949,6 +2960,11 @@ mod tests {
     /// 4e: QP generality. (a) `chroma_qp` (COMP_SEPARATE at the uniform
     /// level): equal bytes stay byte-identical to the plain path; zero-chroma
     /// content is exact under any chroma QP; (b) COMP_INDEPENDENT (U ≠ V);
+    /// (c) per-tile QP sets — an all-lossless-tiles plan is exact, and in a
+    /// mixed plan the lossless tiles' pixels stay EXACT while lossy tiles
+    /// deviate; (d) per-MB DQUANT (LP+HP set lists + index maps): lossless-
+    /// set MBs stay exact, lossy-set MBs deviate, and the same plan in
+    /// frequency mode reconstructs identically (index bits route per band).
     #[test]
     fn qp_generality_separate_pertile_dquant() {
         use crate::decode::container::parse;
@@ -3463,6 +3479,7 @@ mod tests {
         );
 
         // -- Typed paths: U16 RGB with per-MB DQUANT (lossless set-0 exact), --
+        // -- packed 565 with an all-lossless per-tile plan (words exact).    --
         let deep: Vec<Vec<u16>> = (0..3)
             .map(|_| (0..n).map(|_| (r.next() >> 24) as u16).collect())
             .collect();
@@ -3538,6 +3555,8 @@ mod tests {
     /// `chroma_qp` applies to the 4-plane (alpha) path's PRIMARY plane, and the
     /// alpha drivers must honour it.
     /// Zero-chroma content stays exact under a harsh chroma quantizer;
+    /// colored content shrinks; equal bytes derive `COMP_UNIFORM`
+    /// byte-stably.
     #[test]
     fn alpha_chroma_qp_applies() {
         use crate::decode::container::parse;

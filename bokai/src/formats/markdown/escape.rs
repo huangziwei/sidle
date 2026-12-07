@@ -2,7 +2,7 @@
 
 /// Escape special Markdown characters in text.
 ///
-/// Escapes characters that have special meaning in Markdown:
+/// Escapes the characters that have special meaning in Markdown.
 pub fn escape_markdown(text: &str) -> String {
     let mut result = String::with_capacity(text.len() + text.len() / 10);
     let mut chars = text.chars().peekable();

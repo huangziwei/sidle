@@ -144,6 +144,7 @@ mod tests {
     use crate::library::device_backup::SyncCollection;
 
     // Drive the backup through the mass-storage transport against a fake device
+    // tree (MTP can't be unit-tested without hardware).
     #[test]
     fn backs_up_the_default_collections() {
         let device = tempfile::tempdir().unwrap();

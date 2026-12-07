@@ -1,4 +1,5 @@
 //! Tauri commands backing the Files tab — what a Sync brings off the Kindle
+//! besides books (see [`sidle_core::library::device::misc`]).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};

@@ -538,7 +538,7 @@ impl<'a> RenderContext<'a> {
                 self.end_block(role);
             }
 
-            // Ruby (CJK furigana). The Ruby node holds the base Text node(s)
+            // Ruby (CJK furigana).
             Role::Ruby => {
                 self.ensure_line_started();
                 self.walk_children(id);

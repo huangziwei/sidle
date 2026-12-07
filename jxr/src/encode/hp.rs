@@ -163,6 +163,7 @@ pub fn encode_cbphp(bw: &mut BitWriter, st: &mut HpState, mb_cbphp: i32, neighbo
 }
 
 /// Encode the HP band of one macroblock — inverse of `mb_cbphp` + `mb_hp_flex` +
+/// `hp_transform_coefficient_decoding`.
 pub fn encode_hp_mb(
     sink: &mut super::codestream::Sink,
     st: &mut HpState,

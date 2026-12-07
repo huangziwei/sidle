@@ -134,6 +134,8 @@ impl Engine {
     /// Validate one already-parsed document.
     ///
     /// A schema that will not compile is a defect in this port, not in the book:
+    /// it yields no messages rather than a finding, and the same failure is not
+    /// retried for the next chapter.
     pub fn validate(&mut self, kind: ResourceKind, epub3: bool, text: &str) -> Vec<Message> {
         let Ok(mut doc) = Document::parse(text) else {
             // Well-formedness is reported elsewhere, and a document that does
@@ -344,6 +346,7 @@ mod tests {
 </ncx>"##;
 
     /// The defects the schemas are responsible for reporting on the `RSC-005`
+    /// channel.
     #[test]
     fn the_schemas_cover_what_the_hand_written_checks_replaced() {
         for (label, kind, epub3, base) in [

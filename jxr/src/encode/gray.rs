@@ -81,6 +81,7 @@ impl YOnlyPlane {
     }
 
     /// [`Self::new`] over an already-centered, already-padded `i32` plane
+    /// (`pw × ph`, both 16-aligned), with overlap filtering.
     pub(super) fn from_centered_padded_ovl(
         plane: &[i32],
         pw: usize,
@@ -201,6 +202,9 @@ impl YOnlyPlane {
     }
 
     /// Start a tile at `(first_mbx, first_mby)`, `tile_w` MBs wide: fresh
+    /// entropy state, exactly the constructor's init — the encoder mirror of
+    /// the decoder's `initialize_context` (which re-inits every band's
+    /// models/VLC tables/scans at each tile's first MB).
     pub(super) fn begin_tile(&mut self, first_mbx: usize, first_mby: usize, tile_w: usize) {
         self.tile_origin = (first_mbx, first_mby);
         self.tile_w = tile_w;
@@ -222,6 +226,7 @@ impl YOnlyPlane {
     }
 
     /// Emit one macroblock's DC + LP + HP(+flex) bits, updating this plane's
+    /// adaptive state exactly as the decoder's per-MB readers do.
     pub(super) fn encode_mb(&mut self, sink: &mut codestream::Sink, mbx: usize, mby: usize) {
         let c = self.dclp[mbx][mby];
         // Tile-relative position: edge tests, the 16-MB adapt cadence, and the

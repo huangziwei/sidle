@@ -16,9 +16,9 @@ use crate::library::{cover_fetch, epub_cover, kfx_cover, pdf_geom, thumbnail};
 /// Whether a conversion may write to the source file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// First conversion after an import, running [`enrich_cover`].
+    /// First conversion after an import, running `enrich_cover`.
     Import,
-    /// A forced re-run of the conversion alone, skipping [`enrich_cover`].
+    /// A forced re-run of the conversion alone, skipping `enrich_cover`.
     Reconvert,
 }
 
@@ -231,7 +231,7 @@ pub struct Produced {
     pub cover_path: Option<PathBuf>,
     /// ASIN bokai stamped into the produced KFX; `None` for kfx→epub.
     pub asin: Option<String>,
-    /// The source KFX's hash, as [`enrich_cover`] left it.
+    /// The source KFX's hash, as `enrich_cover` left it.
     pub enriched_kfx_sha: Option<String>,
     /// The rebuilt book's text index, which annotations are re-anchored onto.
     pub index: Option<crate::library::anchor::BookIndex>,
@@ -295,8 +295,10 @@ fn convert_epub_to_kfx(
         )
     })?;
 
-    // `resolve_export_asin`: the source's ASIN, else one fabricated from its identifier.
-    let asin = bokai::formats::kfx::metadata::resolve_export_asin(handle.metadata());
+    // The key the export stamped as the file's `ASIN` and `content_id`.
+    let asin = Some(bokai::formats::kfx::metadata::resolve_export_asin(
+        handle.metadata(),
+    ));
 
     Ok(Produced {
         kfx_path: Some(out_path),

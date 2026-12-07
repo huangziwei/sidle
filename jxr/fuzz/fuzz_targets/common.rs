@@ -122,6 +122,11 @@ pub enum Expect {
     /// the chroma/ink half-step floors).
     Bounded(i64),
     /// F32 at lossless QP: arbitrary patterns project onto the custom
+    /// float's representable set (lm13 grid; sub-floor magnitudes flush —
+    /// the documented sub-2⁻³⁶ reference divergence zone), so the strong
+    /// invariant is IDEMPOTENCE: the decoded planes re-encode and re-decode
+    /// bit-exactly (the README's "anything this crate's decoder produced is
+    /// already on that grid" promise).
     F32Idem,
     /// Only "decodes successfully + headers match" is promised.
     DecodeOnly,
@@ -346,9 +351,7 @@ pub fn draw_valid(u: &mut Unstructured) -> arbitrary::Result<Case> {
 
     // Chroma: 444 always legal; decimation only for integer RGB-likes;
     // YOnly only on the non-alpha color paths.
-    let chroma = if multi || gray_path {
-        ChromaSampling::Yuv444
-    } else if float_like {
+    let chroma = if multi || gray_path || float_like {
         ChromaSampling::Yuv444
     } else if has_alpha {
         *u.choose(&[
@@ -436,9 +439,9 @@ pub fn draw_valid(u: &mut Unstructured) -> arbitrary::Result<Case> {
 
     // The exactness tier the public contract states for this combination.
     let exact_qp = lossless
-        && alpha_qp.map_or(true, |a| a.dc == 0 && a.lp == 0 && a.hp == 0)
+        && alpha_qp.is_none_or(|a| a.dc == 0 && a.lp == 0 && a.hp == 0)
         && chroma_qp.is_none()
-        && plan.as_ref().map_or(true, |(_, pl)| *pl);
+        && plan.as_ref().is_none_or(|(_, pl)| *pl);
     let full_chroma = matches!(chroma, ChromaSampling::Yuv444) || gray_path || multi;
     let all_bands = bands == BandsPresent::All && trim == 0;
     let expect = if !exact_qp || !all_bands || !full_chroma || chroma == ChromaSampling::YOnly {

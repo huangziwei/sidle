@@ -1,4 +1,7 @@
 //! Guards for the deep/exotic decode formats: 16-bit gray (BD16 + SHIFT_BITS
+//! path), half-float RGBA with a SEPARATE container alpha codestream
+//! (`decode_image` merge), and RGBE (the PostScalingF2 shared-exponent
+//! packing).
 
 use jxr::decode::{container, decode_image};
 

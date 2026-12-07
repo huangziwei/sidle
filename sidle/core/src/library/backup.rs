@@ -14,10 +14,10 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::library::{db, import, relocate};
 
-/// `manifest.json/format` tag — distinguishes our archives from arbitrary zips.
+/// `Manifest::format` of every archive `create_archive` writes.
 const FORMAT_TAG: &str = "sidle-library-backup";
-/// Archive layout version (independent of the DB schema's `user_version`). Bump
-/// only if the archive *shape* changes; restore refuses a newer one.
+/// Archive layout version, separate from `Manifest::db_user_version`.
+/// `stage_archive` refuses an archive with a newer one.
 const FORMAT_VERSION: u32 = 3;
 
 /// The archive's `manifest.json`: enough to validate integrity, gate the schema
@@ -28,11 +28,10 @@ pub struct Manifest {
     pub format_version: u32,
     pub created_at: String,
     pub app_version: String,
-    /// DB schema version (`PRAGMA user_version`) at backup time; restore refuses
-    /// an archive whose value exceeds the running app's.
+    /// `PRAGMA user_version` at backup time; `stage_archive` refuses one above
+    /// the running app's.
     pub db_user_version: i64,
-    /// Absolute library root at backup time — informational; restore needs no
-    /// path rewrite because stored paths are already root-relative.
+    /// Absolute library root at backup time. Informational.
     pub source_root: String,
     pub counts: Counts,
     /// SHA-256 of the archived `library.db` bytes; verified on restore.
@@ -43,47 +42,45 @@ pub struct Manifest {
 pub struct Counts {
     pub books: i64,
     pub annotations: i64,
-    /// Number of `books/<sha>/` directories actually archived (a freshly
-    /// inserted row whose files aren't on disk yet contributes a book but no dir).
+    /// `books/<sha>/` directories archived; a `books` row without one on disk
+    /// adds none.
     pub book_dirs: i64,
-    /// Scribe notebooks (`notebooks/<uuid>/` dirs) archived. `#[serde(default)]`
-    /// so a v1 manifest (which predates this field) still parses — it reads 0.
+    /// `notebooks/<uuid>/` directories archived. A v1 manifest lacks the field
+    /// and reads 0.
     #[serde(default)]
     pub notebooks: i64,
 }
 
-/// What becomes of the library a restore replaces.
+/// What `restore` does with the library it replaces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviousLibrary {
-    /// Leave it at `<root>.bak-<ts>` as the undo. Nothing removes it later, so
-    /// the disk carries both libraries until the user deletes it.
+    /// Leave it at `<root>.bak-<ts>`, on disk until deleted by hand.
     Keep,
-    /// Delete it once the restored library is in place, freeing the space it
-    /// held. The restore is then final: the archive is the only other copy.
+    /// Delete it after the restored library is in place, irreversibly.
     Discard,
 }
 
-/// Result of a restore, surfaced to the UI: what came in, and where the
-/// pre-restore library still sits.
+/// What `restore` brought in, and where the replaced library sits.
 #[derive(Debug, Clone)]
 pub struct RestoreOutcome {
     pub books: i64,
     pub annotations: i64,
-    /// The set-aside library's directory, or `None` once it has been removed.
-    /// This reports the disk, not the request — a [`PreviousLibrary::Discard`]
+    /// The set-aside library's directory, or `None` once removed. A
+    /// [`PreviousLibrary::Discard`] whose removal fails leaves it `Some`.
     pub safety_copy: Option<PathBuf>,
 }
 
 /// Take the consistent DB snapshot — the only step that needs the live
+/// `Connection` (`VACUUM INTO`).
 pub fn snapshot(conn: &Connection) -> Result<TempSnapshot> {
     let tmp = TempSnapshot::new()?;
     relocate::snapshot_db(conn, &tmp.path)?;
     Ok(tmp)
 }
 
-/// Build the `.sidlebak` from a [`snapshot`] plus the on-disk `books/` tree — no
-/// live `Connection`, so the caller can drop the DB lock first. `db_user_version`
-/// is read from the live DB by the caller (under the same lock as the snapshot)
+/// Build the `.sidlebak` at `dest_zip` from `snapshot` and the files under
+/// `books_dir` and `source_root`, without a `Connection`. `db_user_version` is
+/// the live DB's, read under the same lock as `snapshot`.
 pub fn create_archive(
     snapshot: &TempSnapshot,
     books_dir: &Path,
@@ -103,8 +100,8 @@ pub fn create_archive(
     )
 }
 
-/// Like [`create_archive`], but ticks `on_progress(dirs_done, dirs_total)` after
-/// each book/notebook directory is zipped.
+/// [`create_archive`], ticking `on_progress(done, total)` after each archived
+/// directory and root entry.
 pub fn create_archive_with_progress(
     snapshot: &TempSnapshot,
     books_dir: &Path,
@@ -114,17 +111,13 @@ pub fn create_archive_with_progress(
     dest_zip: &Path,
     on_progress: &dyn Fn(u64, u64),
 ) -> Result<Manifest> {
-    // (1) Counts + the dir keys read FROM THE SNAPSHOT (read-only, so we don't
-    //     mutate the bytes we're about to hash), so the manifest is internally
-    //     consistent with the archived DB + file set.
+    // `inv` reads the snapshot, the same bytes `db_sha256` hashes.
     let inv = read_snapshot_inventory(&snapshot.path)?;
     let book_dirs = inv
         .shas
         .iter()
         .filter(|s| books_dir.join(s).is_dir())
         .count() as i64;
-    // Notebook dirs live a level up from `books/` — a `notebooks/` sibling under
-    // the same root.
     let notebooks_dir = source_root.join("notebooks");
     let notebook_dirs = inv
         .notebook_uuids
@@ -132,7 +125,6 @@ pub fn create_archive_with_progress(
         .filter(|u| notebooks_dir.join(u).is_dir())
         .count() as i64;
 
-    // (2) Integrity hash over the snapshot bytes.
     let db_sha256 = import::sha256_of_file(&snapshot.path)
         .with_context(|| format!("hash snapshot {}", snapshot.path.display()))?;
 
@@ -152,9 +144,8 @@ pub fn create_archive_with_progress(
         db_sha256,
     };
 
-    // (3) Stream into the zip: manifest first (cheap to inspect), then the DB
-    //     (deflate — DBs compress well), then the book tree (store — EPUB/KFX
-    //     are already compressed, so deflate only burns CPU).
+    // Entry order: `manifest.json`, `library.db` (deflated), `books/` and
+    // `notebooks/` (stored), then the root extras (deflated).
     let file = File::create(dest_zip).with_context(|| format!("create {}", dest_zip.display()))?;
     let mut zw = ZipWriter::new(file);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -168,9 +159,7 @@ pub fn create_archive_with_progress(
 
     add_file(&mut zw, "library.db", &snapshot.path, deflated)?;
 
-    // Progress is per archived entry (books + notebooks + the swept remainder) —
-    // the unit that dominates wall-clock. `book_dirs`/`notebook_dirs` already
-    // counted the ones that exist on disk, so the loop bodies and the total agree.
+    // `total_dirs` counts each archived directory and root entry once.
     let extras = root_extras(source_root)?;
     let total_dirs = (book_dirs + notebook_dirs).max(0) as u64 + extras.len() as u64;
     let mut done_dirs = 0u64;
@@ -183,9 +172,6 @@ pub fn create_archive_with_progress(
         }
     }
 
-    // The notebook tree (Scribe handwriting) — a `notebooks/<uuid>/` sibling of
-    // `books/`. Stored, like the book tree: the page SVGs are text but small,
-    // and `nbk`/`cover.png` are already compact. v2 of the archive format.
     for uuid in &inv.notebook_uuids {
         let dir = notebooks_dir.join(uuid);
         if dir.is_dir() {
@@ -195,7 +181,7 @@ pub fn create_archive_with_progress(
         }
     }
 
-    // Everything else the root holds, at its own name: `device-backup/` above
+    // Each of `extras` at its own name.
     for path in &extras {
         let name = path
             .file_name()
@@ -214,9 +200,7 @@ pub fn create_archive_with_progress(
     Ok(manifest)
 }
 
-/// Snapshot + archive in one call, holding `conn` throughout — convenient for
-/// tests and any non-interactive caller. The live app instead uses [`snapshot`]
-/// then [`create_archive`] so it can release the DB lock before the long zip.
+/// [`snapshot`] then [`create_archive`], holding `conn` throughout.
 pub fn create(
     conn: &Connection,
     books_dir: &Path,
@@ -236,7 +220,8 @@ pub fn create(
     )
 }
 
-/// The shared front-half of any consumer of a `.sidlebak` (restore and merge):
+/// Validate `src_zip`'s manifest before writing anything, extract the archive
+/// into `staging`, and verify the extracted `library.db` against `db_sha256`.
 pub(crate) fn stage_archive(
     src_zip: &Path,
     staging: &Path,
@@ -247,8 +232,6 @@ pub(crate) fn stage_archive(
     let mut archive =
         ZipArchive::new(file).with_context(|| format!("{} is not a zip", src_zip.display()))?;
 
-    // Manifest: validate shape, then gate on format + schema version — all before
-    // any disk mutation.
     let manifest = read_manifest(&mut archive)?;
     if manifest.format != FORMAT_TAG {
         bail!(
@@ -301,9 +284,8 @@ pub fn restore(
     restore_with_progress(src_zip, dest_root, app_user_version, previous, &|_, _| {})
 }
 
-/// Like [`restore`], but ticks `on_progress(entries_done, entries_total)` over
-/// the archive extraction — the slow phase (the verify + rename swap that follow
-/// are quick). Drives the footer "Restoring …" counter.
+/// [`restore`], ticking `on_progress(entries_done, entries_total)` per archive
+/// entry extracted.
 pub fn restore_with_progress(
     src_zip: &Path,
     dest_root: &Path,
@@ -311,14 +293,11 @@ pub fn restore_with_progress(
     previous: PreviousLibrary,
     on_progress: &dyn Fn(u64, u64),
 ) -> Result<RestoreOutcome> {
-    // (1)+(2) Validate + gate the manifest, extract into a sibling staging dir,
-    //     verify the DB checksum — the shared front-half, identical to merge
-    //     (see [`stage_archive`]). Same volume → the later swap is a rename.
+    // `staging` sits beside `dest_root`, on the same volume.
     let staging = sibling(dest_root, "restoring")?;
     let manifest = stage_archive(src_zip, &staging, app_user_version, on_progress)?;
 
-    // (3) Restore-specific verify: the staged DB opens as a sidle library with the
-    //     manifest's book count. Failure clears staging, leaving the target untouched.
+    // The staged `library.db` must open with `manifest.counts.books` books.
     let staged_books = match relocate::validate_existing(&staging) {
         Ok(n) => n,
         Err(e) => {
@@ -335,8 +314,7 @@ pub fn restore_with_progress(
         );
     }
 
-    // (4) Swap: move the current payload aside, then the staged payload into place.
-    //     Aside first, so a failure in the second move leaves every original intact.
+    // `dest_root`'s payload moves to `safety` before `staging`'s moves in.
     let safety = sibling(
         dest_root,
         &format!("bak-{}", Utc::now().format("%Y%m%d-%H%M%S")),
@@ -345,11 +323,9 @@ pub fn restore_with_progress(
     move_payload(dest_root, &safety).context("set current library aside")?;
     fs::create_dir_all(dest_root).with_context(|| format!("recreate {}", dest_root.display()))?;
     move_payload(&staging, dest_root).context("move restored library into place")?;
-    let _ = fs::remove_dir(&staging); // now empty
+    let _ = fs::remove_dir(&staging); // emptied by `move_payload`
 
-    // (5) Only now, with the restored library live, is the old one expendable.
-    //     A removal that fails is not a failed restore — the restore is done and
-    //     correct — so it is reported as a directory still on disk, not an error.
+    // A failed removal of `safety` returns it as `safety_copy`.
     let safety_copy = match previous {
         PreviousLibrary::Keep => Some(safety),
         PreviousLibrary::Discard => match fs::remove_dir_all(&safety) {
@@ -381,7 +357,7 @@ impl TempSnapshot {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        // A process-wide counter guarantees uniqueness even when two snapshots
+        // `seq` keeps two snapshots started in one clock tick from sharing a path.
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = format!("sidle-backup-{}-{nanos}-{seq}.db", std::process::id());
@@ -394,7 +370,7 @@ impl TempSnapshot {
 impl Drop for TempSnapshot {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
-        // VACUUM INTO + a read-only reader create no sidecars, but be defensive.
+        // The snapshot's `-wal` and `-shm` sidecars, if any.
         for suffix in ["-wal", "-shm"] {
             let mut s = self.path.clone().into_os_string();
             s.push(suffix);
@@ -403,33 +379,27 @@ impl Drop for TempSnapshot {
     }
 }
 
-/// Open the snapshot read-only and read book/annotation counts + the full sha
-/// list + the notebook uuid list, so the file set we archive matches the DB
-/// snapshot exactly.
+/// Whether the root entry `name` stays out of [`root_extras`].
 fn excluded_from_archive(name: &str) -> bool {
     matches!(
         name,
-        // Already in the archive, enumerated from the DB's own inventory.
+        // Archived from `read_snapshot_inventory`.
         "books" | "notebooks"
-        // `library.db` in the archive IS the snapshot. The live file and its WAL
-        // sidecars are a different, mid-write moment of the same DB.
+        // Archived as the snapshot.
         | "library.db" | "library.db-wal" | "library.db-shm"
-        // The root pointer says where THIS machine keeps its library. It belongs
-        // to the machine, not to the copy of the library.
+        // The root pointer, specific to this machine.
         | "config.json"
-        // The LAN daemon's runtime, valid only for the process running now: a
-        // PID naming one of this machine's processes, its log, and the two pulse
-        // files it writes to poke the app.
+        // `server.pid`, its log and its pulse files: one process's runtime state.
         | "server.pid" | "server.log" | ".sync-pulse.json" | ".book-pulse.json"
         // Staged out of the app bundle whenever a device needs it.
         | "device-dist"
-        // Finder droppings, not ours.
+        // Finder metadata.
         | ".DS_Store"
     )
 }
 
-/// Every root entry [`excluded_from_archive`] does not name, sorted so the
-/// archive is deterministic. A root that is not there yet has nothing to sweep;
+/// Every root entry [`excluded_from_archive`] does not name, sorted. A missing
+/// `root` yields none; an unlistable one is an error.
 fn root_extras(root: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     let entries = match fs::read_dir(root) {
@@ -447,6 +417,7 @@ fn root_extras(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
+/// Read the counts, book shas and notebook uuids from the snapshot at `db_path`.
 fn read_snapshot_inventory(db_path: &Path) -> Result<SnapshotInventory> {
     let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .with_context(|| format!("open snapshot {}", db_path.display()))?;
@@ -464,8 +435,7 @@ fn read_snapshot_inventory(db_path: &Path) -> Result<SnapshotInventory> {
         .context("query shas")?
         .collect::<rusqlite::Result<Vec<_>>>()
         .context("collect shas")?;
-    // `notebooks` is additive and may be absent on a very old snapshot; tolerate
-    // a missing table by reporting no uuids rather than erroring.
+    // A snapshot without a `notebooks` table has no notebook uuids.
     let notebook_uuids = match conn.prepare("SELECT uuid FROM notebooks") {
         Ok(mut stmt) => stmt
             .query_map([], |r| r.get::<_, String>(0))
@@ -505,8 +475,7 @@ fn add_file(
     Ok(())
 }
 
-/// Recursively add the contents of `dir` into the zip under `prefix`, entries
-/// sorted for a deterministic archive.
+/// Recursively add the contents of `dir` to the zip under `prefix`, in name order.
 fn add_dir(
     zw: &mut ZipWriter<File>,
     prefix: &str,
@@ -528,7 +497,7 @@ fn add_dir(
         } else if ft.is_file() {
             add_file(zw, &child, &entry.path(), opts)?;
         }
-        // symlinks / specials are skipped — managed libraries hold only regular files.
+        // Symlinks and special files are skipped.
     }
     Ok(())
 }
@@ -557,9 +526,8 @@ fn extract_all(
         let mut entry = archive
             .by_index(i)
             .with_context(|| format!("zip entry {i}"))?;
-        // `enclosed_name() == None` is the zip-slip guard (rejects `../` and
-        // absolute paths); skip those entries but still count them so progress
-        // reaches `total`.
+        // `enclosed_name()` is `None` for `../` and absolute paths; `on_progress`
+        // counts those entries too.
         if let Some(rel) = entry.enclosed_name().map(|p| p.to_path_buf()) {
             let out = dest.join(&rel);
             if entry.is_dir() {
@@ -580,9 +548,7 @@ fn extract_all(
     Ok(())
 }
 
-/// A sibling path of `root` named `<root_name>.<suffix>`. Same parent → same
-/// volume, so moving between it and `root` is a rename, not a copy. `pub(crate)`
-/// so merge can stage alongside the live root the same way restore does.
+/// A sibling path of `root` named `<root_name>.<suffix>`, on the same volume.
 pub(crate) fn sibling(root: &Path, suffix: &str) -> Result<PathBuf> {
     let parent = root
         .parent()
@@ -596,13 +562,11 @@ pub(crate) fn sibling(root: &Path, suffix: &str) -> Result<PathBuf> {
     Ok(parent.join(name))
 }
 
-/// Move the library *payload* from `from` to `to` by rename — everything the
-/// directory holds except `config.json`, the root pointer, which stays behind
-/// when `from` is the state dir.
+/// Rename every entry of `from` but `config.json`, the root pointer, into `to`.
 fn move_payload(from: &Path, to: &Path) -> Result<()> {
     let entries = match fs::read_dir(from) {
         Ok(entries) => entries,
-        // A root that isn't there holds nothing to set aside.
+        // A missing `from` holds nothing to move.
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(e) => return Err(e).with_context(|| format!("list {}", from.display())),
     };
@@ -624,9 +588,8 @@ fn move_payload(from: &Path, to: &Path) -> Result<()> {
 mod tests {
     use super::*;
 
-    /// Build a 2-book library under `root`, canonicalized: an uncanonicalized
-    /// `/var`→`/private/var` root would make relativization a no-op.
-    /// Returns the open connection and the `books/` dir.
+    /// Build a 2-book library under `root`, which must be canonical. Returns the
+    /// open connection and the `books/` dir.
     fn seed_library(root: &Path) -> (Connection, PathBuf) {
         let conn = db::open(&root.join("library.db")).unwrap();
         let books = root.join("books");
@@ -695,9 +658,7 @@ mod tests {
             .unwrap();
             db::set_reading_position(&conn, id, Some(2), Some(7), Some(42), "sidle", "").unwrap();
         }
-        // One Scribe notebook with a rendered page — guards the v2 archive: the
-        // `notebooks/` tree has to be swept in or a restore drops notebook files.
-        // It lives a level up from `books/`, under the same root.
+        // One notebook, `nb-1`, with a rendered page under `notebooks/`.
         let pages = root.join("notebooks").join("nb-1").join("pages");
         fs::create_dir_all(&pages).unwrap();
         fs::write(pages.join("page-0.svg"), "svg-nb-1").unwrap();
@@ -710,15 +671,12 @@ mod tests {
             "2026-02-02T00:00:00+00:00",
         )
         .unwrap();
-        // The swept remainder (v3). `device-backup/` is the case that motivated
-        // it — screenshots and picker logs exist as files and are named nowhere
-        // in the DB, so an inventory-driven archive could not see them at all.
+        // Root entries no `books` or `notebooks` row names.
         let shots = root.join("device-backup").join("G000").join("screenshots");
         fs::create_dir_all(&shots).unwrap();
         fs::write(shots.join("screenshot_1.png"), "png-bytes").unwrap();
         fs::write(root.join("cover-thumb.fmt"), "j").unwrap();
-        // Excluded, and seeded here so the exclusions are exercised rather than
-        // asserted about an empty root: this machine's daemon PID and Finder junk.
+        // Two root entries `excluded_from_archive` names.
         fs::write(root.join("server.pid"), "4242").unwrap();
         fs::write(root.join(".DS_Store"), "finder").unwrap();
         (conn, books)
@@ -785,8 +743,7 @@ mod tests {
             assert_eq!(pos[0].eid, Some(2));
         }
 
-        // The notebook row AND its rendered page survive: a row in the DB with no
-        // files behind it is a notebook that opens to nothing.
+        // The notebook row and its rendered page both survive.
         let nb = db::get_notebook_by_uuid(&rconn, "nb-1")
             .unwrap()
             .expect("notebook row carried");
@@ -797,9 +754,7 @@ mod tests {
             "notebook page bytes identical after roundtrip"
         );
 
-        // The swept remainder (v3): the Files tab's screenshots — files the DB
-        // never names, so no inventory-driven archive could have found them —
-        // and the root markers beside them.
+        // Root entries no row names survive.
         assert_eq!(
             fs::read_to_string(dst_root.join("device-backup/G000/screenshots/screenshot_1.png"))
                 .unwrap(),
@@ -811,14 +766,11 @@ mod tests {
             "j"
         );
 
-        // …and only the remainder: this machine's daemon PID would name one of
-        // its processes on whatever machine restored the archive, and the Finder
-        // junk is not ours to carry.
+        // Entries `excluded_from_archive` names do not.
         assert!(!dst_root.join("server.pid").exists(), "server.pid excluded");
         assert!(!dst_root.join(".DS_Store").exists(), ".DS_Store excluded");
 
-        // Relativization invariant: the stored columns remain root-relative after
-        // a backup→restore roundtrip (a regression here would dangle on the next move).
+        // Stored paths stay root-relative through the roundtrip.
         let raw = Connection::open_with_flags(
             dst_root.join("library.db"),
             OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -888,9 +840,7 @@ mod tests {
             )
             .unwrap();
         }
-        // The destination has its own `device-backup/` — the entry that exists
-        // on BOTH sides of the swap. Setting the old root aside wholesale is
-        // what keeps the staged one's rename from meeting a non-empty directory.
+        // A `device-backup/` on both sides of the swap.
         let dst_shots = dst_root.join("device-backup/G999/screenshots");
         fs::create_dir_all(&dst_shots).unwrap();
         fs::write(dst_shots.join("old.png"), "OLD-png").unwrap();
@@ -932,8 +882,7 @@ mod tests {
             "old book dir gone from live root"
         );
 
-        // The pre-restore library is preserved intact in the safety copy (the
-        // undo) — all of it, not just the DB and the books.
+        // The safety copy holds the whole pre-restore library.
         let safety = outcome.safety_copy.expect("kept");
         assert!(safety.join("library.db").is_file());
         assert_eq!(
@@ -947,8 +896,7 @@ mod tests {
         );
     }
 
-    /// The other half of the choice: `Discard` leaves no set-aside library
-    /// behind, so the space the replaced one held comes back.
+    /// `PreviousLibrary::Discard` leaves no set-aside library behind.
     #[test]
     fn restore_discarding_previous_removes_the_old_library() {
         let src = tempfile::tempdir().unwrap();
@@ -959,8 +907,7 @@ mod tests {
         create(&conn, &books_dir, &src_root, "test-1.0", &zip).unwrap();
         drop(conn);
 
-        // Destination: a different, populated library, so there is something to
-        // discard rather than an empty root.
+        // Destination: a different, populated library.
         let dst = tempfile::tempdir().unwrap();
         let dst_root = dst.path().join("Live");
         fs::create_dir_all(dst_root.join("books/zzz")).unwrap();
@@ -1032,9 +979,7 @@ mod tests {
         create(&conn, &books_dir, &src_root, "test-1.0", &good).unwrap();
         drop(conn);
 
-        // Repackage with a manifest whose db_sha256 is wrong but everything else
-        // valid (format/version/schema/counts all fine), so the only thing that
-        // can reject it is the integrity check.
+        // Repackage with a wrong `db_sha256` and every other manifest field intact.
         let tampered = out.path().join("tampered.sidlebak");
         {
             let mut ar = ZipArchive::new(File::open(&good).unwrap()).unwrap();
@@ -1075,8 +1020,7 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.to_string().contains("checksum"), "got: {err}");
-        // Verify fails AFTER extraction, so the swap never runs: target untouched
-        // and the staging dir is cleaned up.
+        // The checksum fails after extraction: target untouched, staging removed.
         assert!(!dst_root.join("library.db").exists(), "target untouched");
         assert!(
             !sibling(&dst_root, "restoring").unwrap().exists(),

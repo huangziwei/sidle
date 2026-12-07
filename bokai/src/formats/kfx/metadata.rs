@@ -372,7 +372,7 @@ pub struct MetadataContext<'a> {
     pub asset_id: Option<&'a str>,
     /// Book ID from the identifier, stable per publication: 23-character URL-safe Base64.
     pub book_id: Option<String>,
-    /// ASIN, set only from a genuine catalogue one the source carries (KFX → EPUB → KFX).
+    /// ASIN, the Kindle's key for the book; a fixed-layout book without one aborts the reader.
     pub asin: Option<String>,
     /// `override_kindle_font`: `true` offers the publisher's font in the picker.
     pub has_publisher_fonts: bool,
@@ -459,11 +459,11 @@ pub fn looks_like_real_amazon_asin(s: &str) -> bool {
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
 }
 
-/// The identifier a produced file carries, synthesized from `meta.identifier` via
-/// [`generate_content_id`]; `None` without one. `meta.asin` never passes through,
-/// keeping a conversion and its source two library entries.
-pub fn resolve_export_asin(meta: &Metadata) -> Option<String> {
-    (!meta.identifier.is_empty()).then(|| generate_content_id(&meta.identifier))
+/// The key a produced file carries as `ASIN` and `content_id`, synthesized from
+/// [`Metadata::identity`]. `meta.asin` never passes through, keeping a conversion
+/// and its source two library entries.
+pub fn resolve_export_asin(meta: &Metadata) -> String {
+    generate_content_id(&meta.identity())
 }
 
 /// Build metadata entries for a category from the schema: applies the rules to
@@ -923,7 +923,7 @@ mod tests {
             identifier: "urn:uuid:9f1c".to_string(),
             ..Default::default()
         };
-        let stamped = resolve_export_asin(&from_store).unwrap();
+        let stamped = resolve_export_asin(&from_store);
         assert_ne!(stamped, "B0CPJ2B88T");
         assert_eq!(stamped, generate_content_id("urn:uuid:9f1c"));
         assert!(!looks_like_real_amazon_asin(&stamped));
@@ -933,10 +933,31 @@ mod tests {
             identifier: "urn:uuid:9f1c".to_string(),
             ..Default::default()
         };
-        assert_eq!(resolve_export_asin(&no_asin).as_deref(), Some(&*stamped));
+        assert_eq!(resolve_export_asin(&no_asin), stamped);
+    }
 
-        // `None` without an identifier.
-        assert_eq!(resolve_export_asin(&Metadata::default()), None);
+    #[test]
+    fn a_book_without_an_identifier_is_keyed_by_title_and_creators() {
+        let book = |title: &str, author: &str| Metadata {
+            title: title.to_string(),
+            creators: vec![Contributor::named(author)],
+            ..Default::default()
+        };
+        let key = resolve_export_asin(&book("朝の献立", "山田 花子"));
+        assert_eq!(key.len(), 32);
+        assert_eq!(key, resolve_export_asin(&book("朝の献立", "山田 花子")));
+        assert_ne!(key, resolve_export_asin(&book("朝の献立 2", "山田 花子")));
+        assert_ne!(key, resolve_export_asin(&book("朝の献立", "山田花子")));
+        assert_ne!(key, resolve_export_asin(&Metadata::default()));
+
+        // The key an EPUB stating that identity converts to.
+        let identity = book("朝の献立", "山田 花子").identity();
+        assert!(identity.starts_with("urn:uuid:"));
+        let via_epub = Metadata {
+            identifier: identity,
+            ..book("朝の献立", "山田 花子")
+        };
+        assert_eq!(resolve_export_asin(&via_epub), key);
     }
 
     #[test]

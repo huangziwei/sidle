@@ -1,4 +1,6 @@
 //! Decode-path fuzz target: arbitrary bytes through the full consumer
+//! pipeline — container parse, primary + separate-alpha codestream decode,
+//! pixel-buffer packing, orientation transform.
 
 #![no_main]
 

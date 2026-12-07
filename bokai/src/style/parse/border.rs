@@ -140,6 +140,7 @@ pub(crate) fn parse_border_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declarat
     }
 
     // A shorthand sets every longhand it controls, so an omitted style takes
+    // its initial value rather than staying undeclared.
     let style = Some(style.unwrap_or(BorderStyle::None));
 
     let mut decls = Vec::with_capacity(12);

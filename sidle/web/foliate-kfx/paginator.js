@@ -41,6 +41,7 @@ const animate = (a, b, duration, ease, render) => new Promise(resolve => {
 })
 
 // collapsed range doesn't return client rects sometimes (or always?)
+// try make get a non-collapsed range or element
 const uncollapse = range => {
     if (!range?.collapsed) return range
     const { endOffset, endContainer } = range
@@ -104,8 +105,11 @@ const getVisibleRange = (doc, start, end, mapRect) => {
             // no need to check child nodes if it's completely out of view
             if (right < start || left > end) return FILTER_REJECT
             // elements must be completely in view to be considered visible
+            // because you can't specify offsets for elements
             if (left >= start && right <= end) return FILTER_ACCEPT
             // TODO: it should probably allow elements that do not contain text
+            // because they can exceed the whole viewport in both directions
+            // especially in scrolled mode
         } else {
             // ignore empty text nodes
             if (!node.nodeValue?.trim()) return FILTER_SKIP
@@ -285,7 +289,7 @@ class View {
                 this.#flipDir = !vertical && !rtl && this.#bookRtl
                 this.#rtl = rtl || this.#flipDir
 
-                // The document just swapped in (about:blank → section). Any
+                // The document just swapped in (about:blank → section).
                 this.#layout = {}
                 this.#expandKey = undefined
                 this.#expandedSize = undefined
@@ -298,6 +302,7 @@ class View {
 
                 // the resize observer above doesn't work in Firefox
                 // (see https://bugzilla.mozilla.org/show_bug.cgi?id=1832939)
+                // until the bug is fixed we can at least account for font load
                 doc.fonts.ready.then(() => this.expand())
 
                 resolve()
@@ -378,14 +383,21 @@ class View {
         // 0/NaN — skip then (a later render() re-runs with real values).
         if (!(width > 0) || !(height > 0) || !(columnWidth > 0)) return
         // An image must fit ONE column box, not the page: on a two-column
+        // spread the page is twice the column's inline size, so a page-box cap
+        // lets a wide figure bleed across the gap under the neighbouring
+        // column's text.
         const vertical = this.#vertical
         const inlineCap = `${Math.trunc(columnWidth)}px`
         // The block axis is the one a column spans fully and along which content
         // fragments; its full extent is the page size on that axis.
         const blockExtent = vertical ? width : height
         // `[data-kfx-inline]` marks KFX render:inline glyph images (rare hanzi
+        // with no Unicode code point, sized to the font via `width:1em` so they
+        // scale with the reader's font-size).
         const els = [...doc.body.querySelectorAll('img:not([data-kfx-inline]), svg, video')]
         // READ pass: the block-axis space each image's wrapper chain consumes
+        // (its own margins + every ancestor's margin/padding/border up to the
+        // multicol root).
         const view = doc.defaultView
         const [a, b] = vertical ? ['Left', 'Right'] : ['Top', 'Bottom']
         const px = v => parseFloat(v) || 0
@@ -416,6 +428,9 @@ class View {
                 'break-inside': 'avoid',
                 'box-sizing': 'border-box',
                 // A baseline-aligned inline image reserves the line's descent
+                // below it, so its line box is a few px TALLER than the image —
+                // enough to push a column-height figure over the edge and
+                // refragment it even after the cap above.
                 'vertical-align': 'middle',
             })
         })
@@ -428,6 +443,7 @@ class View {
             const contentRect = this.#contentRange.getBoundingClientRect()
             const rootRect = documentElement.getBoundingClientRect()
             // offset caused by column break at the start of the page
+            // which seem to be supported only by WebKit and only for horizontal writing
             const contentStart = this.#vertical ? 0
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const contentSize = contentStart + contentRect[side]
@@ -479,6 +495,8 @@ class View {
             }
         }
         // Reposition + redraw the overlay on every expand, changed or not —
+        // a reflow can move content without changing the page count (font
+        // swap), and redraw's clean-layout rect reads are cheap.
         this.#placeOverlayer()
         this.onExpand()
     }
@@ -824,6 +842,7 @@ export class Paginator extends HTMLElement {
         this.#top.classList.toggle('vertical', vertical)
 
         // set background to `doc` background
+        // this is needed because the iframe does not fill the whole element
         this.#background.style.background = background
 
         const { width, height } = this.#container.getBoundingClientRect()
@@ -1251,6 +1270,7 @@ export class Paginator extends HTMLElement {
         // if anchor is an element or a range
         if (rects) {
             // when the start of the range is immediately after a hyphen in the
+            // previous column, there is an extra zero width rect in that column
             const rect = Array.from(rects)
                 .find(r => r.width > 0 && r.height > 0) || rects[0]
             if (!rect) return
@@ -1303,6 +1323,9 @@ export class Paginator extends HTMLElement {
         if (src) {
             // Drop the old view FIRST, then let the host set the incoming
             // section's layout attributes (margin / measure / column count)
+            // while no view is live: the attribute-triggered render()s no-op,
+            // and the new section's first columnize runs directly in its final
+            // geometry — one layout instead of one per attribute flip.
             this.#destroyView()
             this.dispatchEvent(new CustomEvent('prerender', { detail: { index } }))
             const view = this.#createView()

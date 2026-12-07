@@ -1,4 +1,4 @@
-//! Best-effort `.jxr` → 24-bit BMP viewer:
+//! Best-effort `.jxr` → 24-bit BMP viewer.
 
 // Index-driven pixel loops (a sample index also strides the source buffer) match
 // the codec's style; iterators would obscure the packing math. See the same

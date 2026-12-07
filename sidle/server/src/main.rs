@@ -47,6 +47,7 @@ async fn main() -> Result<()> {
     let bind = format!("0.0.0.0:{}", cli.port);
 
     // PID file so the desktop app, a supervisor or the CLI can stop this daemon
+    // and show who's serving.
     let pid_path = paths.root.join("server.pid");
     if let Err(e) = std::fs::write(&pid_path, std::process::id().to_string()) {
         tracing::warn!(?e, path = %pid_path.display(), "could not write PID file");

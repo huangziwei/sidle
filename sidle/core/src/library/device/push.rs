@@ -61,6 +61,9 @@ pub fn push_one(
     let dest_dir = documents_dir();
 
     // Already-pushed check: any file in Sidle/ ending in the KFX sha8
+    // infix is ours, regardless of basename (a metadata edit can leave
+    // the on-device file with the old basename — that's fine, sha is
+    // the stable identity).
     if let Some(existing) = find_by_sha(transport, &dest_dir, kfx_sha)? {
         return Ok(PushResult::AlreadyPresent {
             book_id: book.id,
@@ -121,6 +124,7 @@ fn find_by_sha(transport: &dyn Transport, dir: &TPath, sha256: &str) -> Result<O
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeleteResult {
     /// `.kfx` removed (or already absent — `file_existed` reflects the prior
+    /// state).
     Removed {
         filename: String,
         file_existed: bool,
@@ -137,7 +141,7 @@ pub enum DeleteResult {
     },
 }
 
-/// Remove an on-device file (and any `.sdr/` it spawned) by filename. The
+/// Remove an on-device file (and any `.sdr/` it spawned) by filename.
 pub fn delete_one(
     _device: &DeviceInfo,
     transport: &dyn Transport,

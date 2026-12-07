@@ -53,10 +53,16 @@ export function patchPendingImages(doc, resolve) {
 }
 
 // `loader` (optional): the reader's deferred-content interface —
+// { resolve(href) → blob url | null, known: Map<href, {mime,width,height}>,
+//   requireSection(index) → Promise<html|null> }.
 export function makeKfxBook(dto, loader) {
   // href → blob: URL for every eagerly-shipped non-spine resource.
   const resourceUrls = new Map();
   // Stylesheets are held as text, not published straight to a blob: a rule
+  // like `hr.transition { background: url(image_e1.jpg) }` (how publishers
+  // draw section-break ornaments) needs that href turned into a blob URL of
+  // its own, because a sheet served from blob: has no base path to resolve
+  // relative refs against.
   const sheets = new Map(); // href → { text, url, pending }
   for (const r of dto.resources) {
     const bytes = b64ToBytes(r.data_base64);
@@ -81,7 +87,7 @@ export function makeKfxBook(dto, loader) {
     return resourceUrls.get(v) || (loader ? loader.resolve(v) : null) || null;
   };
 
-  // Publish a stylesheet with its `url()` refs bound to blob URLs. While any
+  // Publish a stylesheet with its `url()` refs bound to blob URLs.
   const sheetUrl = (sheet) => {
     if (sheet.url && !sheet.pending) return sheet.url;
     let pending = false;

@@ -222,6 +222,19 @@ impl Metadata {
         self.creators.iter().map(|c| c.name.clone()).collect()
     }
 
+    /// `identifier`, else a v5 UUID URN over the title and creator names.
+    pub fn identity(&self) -> String {
+        if !self.identifier.is_empty() {
+            return self.identifier.clone();
+        }
+        let mut name = self.title.clone();
+        for creator in &self.creators {
+            name.push('\n');
+            name.push_str(&creator.name);
+        }
+        format!("urn:uuid:{}", crate::util::uuid_v5(&name))
+    }
+
     /// One sort key per creator up to the last that states one, a creator stating
     /// none standing in with its name: the positional form of KFX
     /// `author_pronunciation` and EXTH 517.

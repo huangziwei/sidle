@@ -44,6 +44,7 @@ pub enum TouchEvent {
         y: u32,
     },
     /// Two contacts landed simultaneously in opposite screen corners (either
+    /// diagonal) — the native Kindle screenshot gesture.
     Screenshot,
 }
 
@@ -59,6 +60,7 @@ pub enum SwipeDir {
 }
 
 // _IOW('E', 0x90, int): direction(W=1)<<30 | size(4)<<16 | type('E'=0x45)<<8 | nr(0x90)
+// = 0x40000000 | 0x40000 | 0x4500 | 0x90 = 0x40044590
 const EVIOCGRAB: libc::c_int = 0x40044590;
 
 pub struct Touch {
@@ -69,7 +71,7 @@ pub struct Touch {
     /// cleared when the matching `SYN_REPORT` flushes a `Down` event.
     down_pending: bool,
     up_pending: bool,
-    /// Multi-touch slot state for the two-corner screenshot gesture. Protocol-B
+    /// Multi-touch slot state for the two-corner screenshot gesture.
     cur_slot: usize,
     slot0_active: bool,
     slot1_active: bool,
@@ -244,6 +246,7 @@ impl Touch {
             match (type_, code) {
                 (EV_SYN, SYN_REPORT) => {
                     // Two contacts in opposite corners = the screenshot
+                    // gesture.
                     if self.slot0_active && self.slot1_active {
                         if !self.screenshot_latched {
                             let (ax, ay) = self.transform_xy(self.cur_x, self.cur_y);
@@ -317,7 +320,7 @@ impl Touch {
     }
 
     /// Current primary-contact (slot 0) position in user-visible framebuffer
-    /// coords (orientation-corrected). Meaningful between a `Down` and its `Up`;
+    /// coords (orientation-corrected).
     pub fn current_pos(&self) -> (u32, u32) {
         self.transform_xy(self.cur_x, self.cur_y)
     }
@@ -383,7 +386,7 @@ impl Drop for Touch {
     }
 }
 
-/// Names that are never a finger panel. A pen digitizer satisfies every
+/// Names that are never a finger panel.
 const PEN_NAMES: [&str; 4] = ["wacom", "digitizer", "stylus", "pen"];
 
 /// Names a finger panel reports under. `pt_mt` is Parade multitouch, which

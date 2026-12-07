@@ -8,6 +8,7 @@ mod kfx;
 #[derive(Debug, Clone, Default)]
 pub struct TocEvidence {
     /// The declared TOC (KFX `nav_container` toc / EPUB nav or NCX) as the tree
+    /// the book declares it, nesting intact.
     pub nav_tree: Vec<crate::model::TocEntry>,
     /// Distinct internal chapter links on the in-book Contents page (densest
     /// cluster; the marked toc page when present).
@@ -26,7 +27,7 @@ pub struct TocEvidence {
     /// same depth as their own chapters, and how many entries belong under one.
     pub flattened: Flattening,
     /// How far the book's reading order has drifted from the order its own TOC
-    /// lists. Zero when the two agree, which is the ordinary case. EPUB only:
+    /// lists. Zero when the two agree, which is the ordinary case.
     pub misordered: Misordering,
 }
 
@@ -83,6 +84,7 @@ pub enum Verdict {
     /// deficient in *shape* — and the same confirm-then-fix repair restores it.
     Flattened,
     /// The book's reading order contradicts its own TOC: the TOC lists chapters
+    /// in an order the spine does not read them in.
     Misordered,
     /// Declared TOC is chapterless and there's no machine-readable in-book chapter
     /// list either. May be a genuinely flat book, or chapters that no signal
@@ -116,6 +118,9 @@ fn flatten_labels(entries: &[crate::model::TocEntry], out: &mut Vec<String>) {
 const MIN_EVIDENCE: usize = 5;
 
 /// A declared TOC with more real chapter entries than this is considered healthy
+/// and is never flagged, however many internal links the body carries (footnote /
+/// index / cross-reference links inflate the raw link count but say nothing about
+/// the TOC).
 const MAX_NAV_CHAPTERS_TO_FLAG: usize = 2;
 
 /// Validate a book's TOC from its bytes. Sniffs the format (EPUB = zip `PK`, KFX
@@ -130,7 +135,7 @@ pub fn validate(bytes: &[u8]) -> Result<TocAudit, String> {
     }
 }
 
-/// Turn format-neutral evidence into a verdict. The one rule both formats share:
+/// Turn format-neutral evidence into a verdict.
 pub fn classify(ev: TocEvidence) -> TocAudit {
     let mut nav_labels = Vec::new();
     flatten_labels(&ev.nav_tree, &mut nav_labels);
@@ -144,6 +149,9 @@ pub fn classify(ev: TocEvidence) -> TocAudit {
     // Ground-truth chapter count = the strongest of the three in-book signals.
     let evidence = ev.contents_links.max(ev.headings).max(ev.section_heads);
     // MISORDERED leads, ahead of FLATTENED and of the chapter-rich OK gate: it
+    // is the only defect here that the reader meets while *reading* rather than
+    // while browsing, and it is measured rather than inferred — the book states
+    // two orders and they differ.
     let verdict = if ev.misordered.contradicts() {
         Verdict::Misordered
     } else if ev.flattened.misplaced > 0 {
@@ -237,6 +245,7 @@ impl TocAudit {
     }
 
     /// Lower this TOC audit into the unified
+    /// [`Finding`](crate::validate::Finding) model.
     pub fn into_findings(self) -> Vec<crate::validate::Finding> {
         use crate::validate::{Finding, FixHint, Severity};
         let mut out = Vec::new();
@@ -319,6 +328,7 @@ impl TocAudit {
 }
 
 /// Whether a short line reads as a standalone chapter marker: a bare number
+/// (`1`, `12`), a Japanese `第N章/部/話/節`, or an English `Chapter N`.
 fn is_chapter_marker(s: &str) -> bool {
     let t = s.trim();
     if t.is_empty() {

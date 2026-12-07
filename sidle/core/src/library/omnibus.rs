@@ -217,6 +217,8 @@ fn import_volume(
 }
 
 /// The series name a collection's title states, with the words that describe
+/// the *bundle* taken out — the 合本版 banner, the volume count, the span of
+/// volumes inside, the publisher's imprint.
 pub fn series_name_from_title(title: &str) -> String {
     let stripped = tidy(&strip_bundle_words(&strip_bracketed(title)));
     if stripped.is_empty() {
@@ -227,6 +229,8 @@ pub fn series_name_from_title(title: &str) -> String {
 }
 
 /// Bracketed groups that describe the bundle rather than the work: the 【合本版】
+/// banner, the （上下） / （第１部～第３部） span of what is inside, and the
+/// publisher's imprint the store appends.
 fn strip_bracketed(title: &str) -> String {
     const PAIRS: [(char, char); 8] = [
         ('【', '】'),

@@ -6,6 +6,7 @@ use std::iter::Peekable;
 use std::str::Chars;
 
 /// Compare two strings in natural order: maximal runs of ASCII digits compare by
+/// numeric value, every other character by Unicode code point.
 pub fn natural_compare(a: &str, b: &str) -> Ordering {
     let mut ai = a.chars().peekable();
     let mut bi = b.chars().peekable();

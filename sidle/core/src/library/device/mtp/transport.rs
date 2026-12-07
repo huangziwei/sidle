@@ -15,7 +15,7 @@ use mtp_rs::ptp::{ObjectHandle, ObjectInfo};
 use crate::library::device::transport::{ChildFiles, TEntry, TPath, Transport};
 
 pub struct MtpTransport {
-    /// The bound MTP storage, behind a `Mutex` that serves two purposes:
+    /// The bound MTP storage, behind a `Mutex`.
     storage: Mutex<Storage>,
     /// Firmware/OS version parsed from `system/version.txt`, read off the
     /// object tree at session open. `None` if the file wasn't reachable.
@@ -41,6 +41,7 @@ impl MtpTransport {
                 .next()
                 .ok_or_else(|| anyhow!("Kindle reports no MTP storage — try reconnecting"))?;
             // Firmware: the Kindle exposes its real filesystem over MTP, so read
+            // `system/version.txt` — the same file mass-storage parses.
             let firmware = read_firmware(&storage).await;
             Ok::<_, anyhow::Error>((storage, firmware))
         })?;
@@ -99,7 +100,7 @@ async fn ensure_folder(storage: &Storage, path: &TPath) -> Result<Option<ObjectH
 }
 
 /// Upload `bytes` to `path` over MTP with byte-progress, overwriting any
-/// existing object. Shared by [`MtpTransport::write_atomic`] (no-op progress)
+/// existing object.
 async fn upload_streamed(
     storage: &Storage,
     path: &TPath,
@@ -182,7 +183,7 @@ impl Transport for MtpTransport {
         dest: &TPath,
         on_progress: &(dyn Fn(u64, u64) + Send + Sync),
     ) -> Result<()> {
-        // Buffer the local file fully before uploading. Real KFX files are
+        // Buffer the local file fully before uploading.
         let bytes =
             std::fs::read(src_local).with_context(|| format!("read {}", src_local.display()))?;
         let guard = self.storage.lock().expect("storage lock poisoned");
@@ -243,6 +244,7 @@ impl Transport for MtpTransport {
         pick_file: &dyn Fn(&str) -> bool,
     ) -> Result<Vec<ChildFiles>> {
         // Resolve `dir` ONCE, then list each matching child + read its matching
+        // files BY HANDLE — no per-file re-walk of `dir` from the storage root.
         let guard = self.storage.lock().expect("storage lock poisoned");
         let storage = &*guard;
         block_on(async {
@@ -322,6 +324,8 @@ impl Transport for MtpTransport {
 
     fn free_space(&self) -> Option<(u64, u64)> {
         // Live re-read: `Storage::refresh` issues a fresh `GetStorageInfo` over
+        // the open session so the popover reflects the real free/total after a
+        // push or delete, not the session-open snapshot.
         let mut guard = self.storage.lock().expect("storage lock poisoned");
         if let Err(e) = block_on(guard.refresh()) {
             eprintln!("[sidle/mtp] free_space refresh failed, using cached: {e}");

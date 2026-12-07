@@ -1,4 +1,5 @@
 //! Relocate the library to a new root, or adopt one sitting
+//! elsewhere.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,8 @@ pub fn copy_library(src_conn: &Connection, src_books: &Path, dest_root: &Path) -
 }
 
 /// Move the library into the empty `dest_root`: snapshot and verify the DB
+/// there, then relocate every other root entry by `rename` on one volume or a
+/// copy across two.
 pub fn move_library(
     src_conn: &Connection,
     src_root: &Path,

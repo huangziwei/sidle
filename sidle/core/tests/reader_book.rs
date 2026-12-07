@@ -170,6 +170,7 @@ fn a_delivered_image_is_labelled_with_what_it_actually_is() {
     }
 
     // The manifest's media type is a prediction made before the bytes exist;
+    // the delivered one is read off the bytes.
     let hrefs: Vec<String> = book.images.iter().map(|i| i.href.clone()).collect();
     for got in store.fetch_many(&hrefs) {
         assert_eq!(

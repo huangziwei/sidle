@@ -96,6 +96,7 @@ pub fn extract_section_tree(book: &mut Book) -> io::Result<SectionTree> {
 
 // ============================================================================
 // Event collection (pass 1: flatten IR into heading/content events)
+// ============================================================================
 
 enum Event {
     Heading { level: u8, title: String },
@@ -195,6 +196,7 @@ fn collect_events(chapter: &Chapter, node_id: NodeId, events: &mut Vec<Event>) {
 
 // ============================================================================
 // Nesting (pass 2: group flat events into a section tree)
+// ============================================================================
 
 fn nest_events(events: &[Event]) -> (Vec<ContentBlock>, Vec<SectionNode>) {
     let mut preamble = Vec::new();

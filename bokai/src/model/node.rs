@@ -45,6 +45,8 @@ pub enum Role {
     /// and must precede the row sections in a table's child list.
     ColumnGroup,
     /// One column-geometry entry (`<col>`) — a leaf carrying the column's
+    /// width as its style and, in `SemanticMap::col_span`, how many columns
+    /// it describes (HTML spells that `span` on a `<col>`).
     Column,
     /// Table header section (`<thead>`).
     TableHead,

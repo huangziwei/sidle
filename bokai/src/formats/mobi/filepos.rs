@@ -55,6 +55,9 @@ pub fn collect_filepos_targets(html: &[u8]) -> HashSet<usize> {
 }
 
 /// Transform MOBI HTML matching KindleUnpack's approach:
+/// 1. Insert `<a id="fileposNNNNN" />` anchor tags at exact byte positions
+/// 2. Convert `filepos=NNNNN` to `href="#fileposNNNNN"`
+/// 3. Convert `recindex=NNNNN` to proper image paths
 pub fn transform_mobi_html(
     html: &[u8],
     assets: &[std::path::PathBuf],
@@ -185,6 +188,9 @@ pub fn transform_mobi_html(
         }
 
         // An `<img>` may carry any of `lowrecindex` / `recindex` /
+        // `hirecindex`; resolve the tag as a whole so the three collapse into
+        // one `src` instead of the plain-`recindex` branch above firing on the
+        // tail of `hirecindex=` and leaving a bogus `hisrc`.
         if with_anchors[pos] == b'<'
             && with_anchors[pos + 1..].starts_with(b"img")
             && with_anchors

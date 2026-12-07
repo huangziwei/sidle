@@ -29,6 +29,7 @@ pub enum PullResult {
 }
 
 /// Phase 1 of the autopull scan: list every decrypted book in `/dedrm` and hash
+/// it.
 pub fn hash_dedrm_candidates(device: &DeviceInfo) -> Vec<(PathBuf, String)> {
     let Some(mount) = device.mass_storage_mount() else {
         return Vec::new();

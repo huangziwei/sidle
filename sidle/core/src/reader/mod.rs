@@ -117,6 +117,7 @@ impl ReaderBook {
             ));
         }
         // Every document the source produced is rendered, including the cover
+        // page a container would drop (`EpubPackage::redundant_cover`).
         let sections: Vec<ReaderSection> = package
             .documents
             .into_iter()

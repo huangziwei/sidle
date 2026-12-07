@@ -1,6 +1,6 @@
 //! Style registry for KFX export.
 //!
-//! Handles style deduplication and ID assignment during the two-pass export:
+//! Handles style deduplication and ID assignment during the two-pass export.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};

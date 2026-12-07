@@ -282,6 +282,7 @@
   }
 
   // The library folder a collection's files are stored in, derived from what the
+  // user named it.
   function storageId(label) {
     const slug = (label ?? "")
       .toLowerCase()
@@ -305,7 +306,7 @@
     (state.editing ?? []).forEach((c, i) => host.appendChild(collectionRow(c, i)));
   }
 
-  // One editable collection. Nothing here is a permanent identity: the Kindle
+  // One editable collection.
   function collectionRow(c, index) {
     const row = document.createElement("div");
     row.className = "settings-collection";

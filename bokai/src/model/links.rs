@@ -1,6 +1,8 @@
 //! Universal link representation for ebook formats.
 //!
 //! Ebooks use fundamentally different addressing modes:
+//! - **EPUB**: Semantic IDs (`#footnote-1`, `chapter2.xhtml#section-5`)
+//! - **AZW3/KFX**: Physical offsets (`kindle:pos:fid:000B:off:00000002SO`)
 
 use crate::import::ChapterId;
 use crate::model::NodeId;
@@ -101,6 +103,9 @@ impl Link {
     /// Parse a raw href string into a Link.
     ///
     /// This handles:
+    /// - External URLs (http://, https://, mailto:)
+    /// - EPUB fragment IDs (#footnote-1)
+    /// - Kindle position URLs (kindle:pos:fid:...:off:...)
     pub fn parse(href: &str) -> Link {
         let href = href.trim();
 

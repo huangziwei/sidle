@@ -44,6 +44,7 @@ impl KfxFragment {
         value: IonValue,
     ) -> Self {
         // Store the name as fid for debugging, but the fragment_id is what matters
+        // for serialization.
         let _ = fragment_id; // ID is embedded in the entity table during serialization
         Self {
             ftype: ftype.into(),
@@ -64,6 +65,7 @@ impl KfxFragment {
     /// Create a nameless fragment: one whose entity id is the reserved `$348`,
     /// which a KFX container gives a fragment carrying no name of its own. Book-
     /// wide singletons (`metadata`, `document_data`, …) and every `font` ($262)
+    /// travel this way.
     pub fn nameless(ftype: impl Into<u64>, value: IonValue) -> Self {
         let ftype_val = ftype.into();
         Self {

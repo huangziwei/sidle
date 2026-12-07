@@ -1,6 +1,4 @@
 //! KFX container deserialize + serialize.
-//!
-//! A KFX container looks like:
 
 use std::io;
 

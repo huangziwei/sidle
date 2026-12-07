@@ -68,6 +68,8 @@ pub fn spawn(
     let (tx, rx) = mpsc::channel::<QueueMsg>(256);
     let workers = Arc::new(Mutex::new(initial_workers));
     // Use Tauri's runtime — Tauri's `setup` runs on the OS main thread, outside
+    // any tokio runtime context, so a bare `tokio::spawn` would panic with
+    // "there is no reactor running".
     tauri::async_runtime::spawn(dispatcher(
         app,
         db,
@@ -148,7 +150,7 @@ pub fn emit_status(app: &AppHandle, book_id: i64, status: &str, error: Option<&s
     );
 }
 
-/// Emit a per-book conversion progress tick. `fraction` is a monotonic 0.0–1.0
+/// Emit a per-book conversion progress tick.
 pub fn emit_progress(app: &AppHandle, book_id: i64, fraction: f32, label: &str) {
     #[derive(serde::Serialize, Clone)]
     struct Evt<'a> {

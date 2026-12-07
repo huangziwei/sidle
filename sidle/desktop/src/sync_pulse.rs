@@ -89,6 +89,8 @@ struct BookEntry {
 }
 
 /// Enqueue each pending conversion, then refresh the shelf by re-emitting the USB
+/// auto-pull's `device:autopull-done` (the frontend toasts "N imported" and
+/// refetches).
 fn apply_book_pulse(app: &AppHandle, queue: &QueueHandle, books: &[BookEntry]) {
     for b in books {
         if b.needs_enqueue {

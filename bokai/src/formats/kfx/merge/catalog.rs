@@ -1,6 +1,7 @@
 //! KFX symbol catalogs (mirrors `yj_symbol_catalog.py`).
 //!
-//! Calibre keeps two shared symbol tables:
+//! Calibre keeps two shared symbol tables: `$ion` (the Ion 1.0 system symbols)
+//! and `YJ_symbols` (Amazon's KFX symbols, each named `$N` after its id).
 
 pub const SYSTEM_SYMBOLS_NAME: &str = "$ion";
 

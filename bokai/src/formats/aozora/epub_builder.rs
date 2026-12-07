@@ -29,7 +29,7 @@ pub fn build_epub(input: EpubInput<'_>) -> io::Result<Vec<u8>> {
     let uuid = crate::util::uuid_v5(&format!("aozora:{}:{}", doc.title, doc.author));
     let chapters = split_into_chapters(doc);
     let id_to_file = build_id_to_file_map(&chapters);
-    // EPUB publisher is always "青空文庫" (the digital publisher). The print
+    // EPUB publisher is always "青空文庫" (the digital publisher).
     let publisher = "青空文庫";
     let pub_date = parse_pub_date(&doc.colophon);
 
@@ -194,6 +194,9 @@ fn split_into_chapters(doc: &Document) -> Vec<Chapter> {
         let mut col_body = String::from(r#"<div class="colophon" id="colophon">"#);
         col_body.push('\n');
         // The colophon is Aozora prose like any other: the 底本 notes it carries
+        // quote ruby and gaiji from the text they discuss, so they go through
+        // the same line conversion instead of reaching the reader as raw
+        // `《…》` and `※［＃…］`.
         let mut colophon_images = Vec::new();
         for line in doc.colophon.lines() {
             col_body.push_str("<p>");
@@ -734,6 +737,9 @@ mod tests {
         assert!(bytes.starts_with(b"PK"), "zip magic missing");
 
         // mimetype must be the first entry and stored uncompressed: check by
+        // verifying the literal `application/epub+zip` appears at the right
+        // offset (after `PK\x03\x04` + 26-byte local file header + 8-byte
+        // name "mimetype").
         let head = &bytes[..200];
         assert!(
             head.windows(20).any(|w| w == b"application/epub+zip"),

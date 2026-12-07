@@ -137,6 +137,7 @@ pub fn run(ctx: &Ctx, args: TocArgs) -> Result<()> {
     })?;
 
     // An EPUB or PDF source derives the KFX the Kindle reads, so the repair only
+    // reaches the device once that is rebuilt.
     if !reconvert.is_empty() && !args.no_reconvert {
         crate::cmd::convert::run(
             ctx,

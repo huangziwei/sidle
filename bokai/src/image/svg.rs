@@ -19,7 +19,7 @@ const MAX_DIM: f32 = 1920.0;
 #[cfg(feature = "svg")]
 const SCALE: f32 = 4.0;
 
-/// Cache the system-font scan. `load_system_fonts()` walks every
+/// Cache the system-font scan.
 #[cfg(feature = "svg")]
 pub fn cached_fontdb() -> Arc<usvg::fontdb::Database> {
     static FONTDB: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();

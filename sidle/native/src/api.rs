@@ -145,7 +145,7 @@ pub(crate) const SHA_INFIX_LEN: usize = 8;
 pub struct Book {
     pub id: i64,
     pub title: String,
-    /// Full sha256 of the KFX bytes (64 hex chars); its first [`SHA_INFIX_LEN`]
+    /// Full sha256 of the KFX bytes (64 hex chars); its first `SHA_INFIX_LEN`
     /// are the infix in `device_filename`.
     #[serde(default)]
     pub kfx_sha256: Option<String>,
@@ -154,6 +154,8 @@ pub struct Book {
     pub device_filename: Option<String>,
 
     // ---- Sort + facet metadata ----
+    // Mirror the same-named columns on `db::BookRow`, which the server
+    // flattens into every `/list.json` entry.
     #[serde(default)]
     pub author: String,
     /// The people the book is by, each as all its linked names, the first the one
@@ -955,7 +957,7 @@ pub struct Collection {
     pub label: String,
     /// Folders to scan, relative to `/mnt/us`. `"."` (or `""`) is the root.
     pub dirs: Vec<String>,
-    /// Filenames to send, as [`glob_match`] patterns.
+    /// Filenames to send, as `glob_match` patterns.
     pub include: Vec<String>,
     #[serde(default)]
     pub recursive: bool,
@@ -1092,7 +1094,7 @@ fn fetch_collections(agent: &ureq::Agent, cfg: &ServerConfig) -> Vec<Collection>
 /// How many file bytes one `POST /sync/misc` may carry.
 const MISC_BATCH_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Back the [`fetch_collections`] folders beneath `us_root` (`/mnt/us`) up to
+/// Back the `fetch_collections` folders beneath `us_root` (`/mnt/us`) up to
 /// `POST /sync/misc`, then unlink what the collections clear and purge.
 pub fn push_misc(agent: &ureq::Agent, cfg: &ServerConfig, us_root: &Path) -> Result<MiscReport> {
     if cfg.serial.is_empty() {

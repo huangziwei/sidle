@@ -102,7 +102,7 @@ pub(super) fn evidence(epub_bytes: &[u8]) -> Result<TocEvidence, String> {
         headings,
         section_heads,
         has_toc_landmark,
-        // Whether the declared TOC flattened a multi-work book's levels. The
+        // Whether the declared TOC flattened a multi-work book's levels.
         flattened: crate::formats::epub::toc_repair::declared_toc_flattening(epub_bytes)
             .unwrap_or_default(),
         // Whether the spine reads those entries in the order the TOC lists

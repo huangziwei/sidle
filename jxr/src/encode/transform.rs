@@ -74,7 +74,7 @@ pub fn fwd_odd(a: i32, b: i32, c: i32, d: i32) -> (i32, i32, i32, i32) {
     (a, b, c, d)
 }
 
-/// Inverse of [`crate::decode::math::inv_odd_odd`]. The decoder
+/// Inverse of [`crate::decode::math::inv_odd_odd`].
 #[inline]
 pub fn fwd_odd_odd(a: i32, b: i32, c: i32, d: i32) -> (i32, i32, i32, i32) {
     let mut a = a;
@@ -167,6 +167,7 @@ pub fn fdct4x4_stage2(c: &mut [i32; 16]) {
 }
 
 /// Stage 1 only of [`forward_transform_mb_with`]: scatter into the permuted
+/// per-block layout + per-block forward DCT.
 pub fn forward_stage1_mb(samples: &[i32; 256]) -> [i32; 256] {
     let mut buf = [0i32; 256];
     // Inverse of second_level_coefficient_combination: scatter pixels into the
@@ -512,6 +513,8 @@ fn undo_str_hst_dec(w: i32, x: i32, y: i32, z: i32) -> (i32, i32, i32, i32) {
 
 /// Forward of [`crate::decode::math::str_post_4x4_stage2_split_alternate`]
 /// (libjxr `strPre4x4Stage2Split`): the first-level (block-DC domain)
+/// overlap PRE-filter for luma/444 — the decoder's stages in reverse, each
+/// inverted.
 pub fn str_pre_4x4_stage2_split_alternate(input: &[i32; 16]) -> [i32; 16] {
     let mut c = *input;
     // E⁻¹: undo the four str_hst_dec quads.

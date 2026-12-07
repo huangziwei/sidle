@@ -260,6 +260,8 @@ pub struct ExthHeader {
     /// EXTH 123 — "comic" (double-page-spread manga) / "children".
     pub book_type: Option<String>,
     /// EXTH 501 — the Kindle catalogue's content type: `EBOK` (book), `PDOC`
+    /// (personal document), `MAGZ` (magazine), `NWPR` (newspaper), `FEED`
+    /// (blog).
     pub cde_type: Option<String>,
     /// EXTH 124 — "none" / "portrait" / "landscape" orientation lock.
     pub orientation_lock: Option<String>,

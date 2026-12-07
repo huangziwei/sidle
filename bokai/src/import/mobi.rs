@@ -287,7 +287,7 @@ impl MobiImporter {
         let text = extract_text_from_source(&source, &pdb, &mobi, file_len)?;
         let wrapped = wrap_text_as_html(&text, &metadata.title, &mobi);
 
-        // Transform HTML with an anchor at every NCX target. The anchors are
+        // Transform HTML with an anchor at every NCX target.
         let transformed = filepos::transform_mobi_html(&wrapped, &assets, &ncx_positions);
 
         // Pagebreaks are the primary split. NCX positions are the fallback for
@@ -458,6 +458,7 @@ impl MobiImporter {
 
 // ============================================================================
 // Text extraction (standalone, for use during from_source)
+// ============================================================================
 
 /// Extract and decompress text content from a MOBI source.
 fn extract_text_from_source(
@@ -892,6 +893,7 @@ fn chunk_has_content(chunk: &str) -> bool {
 /// Replace every `<mbp:pagebreak>` left inside a chunk with a page-break div.
 ///
 /// Only the pagebreaks chosen as chapter boundaries are consumed by the split;
+/// the rest stay in the text.
 fn replace_leftover_pagebreaks(chunk: &str) -> String {
     const DIV: &str = "<div style=\"page-break-after: always; margin: 0; display: block\"></div>";
     let breaks = find_pagebreaks(chunk.as_bytes());
@@ -1581,6 +1583,8 @@ mod tests {
     #[test]
     fn test_split_prefers_top_level_pagebreaks() {
         // The periodical shape: each article is a `<block>` whose page break
+        // sits just inside it, before `</block>`, followed by a top-level
+        // break between articles.
         let html = br#"<html><head></head><body>
 <block><p>Article one</p><mbp:pagebreak/></block><p> </p><mbp:pagebreak/>
 <block><p>Article two</p><mbp:pagebreak/></block><p> </p>

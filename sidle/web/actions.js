@@ -7,7 +7,7 @@
   // A submenu opens at `left: 100%`; below this much room on the right it is
   // flipped to the other side instead of off-screen. Matches `.ctx-submenu`.
   const SUBMENU_WIDTH = 170;
-  // How many actions a bar puts in front of its overflow menu. A bar is one
+  // How many actions a bar puts in front of its overflow menu.
   const BAR_FIXED_WIDTH = 430; // the count, More…, a danger action, Clear, gaps
   const BAR_SLOT_WIDTH = 145; // one action button, counting a "(11)" in its label
   const BAR_MAX_SLOTS = 4; // past this a bar is just a menu laid on its side
@@ -30,6 +30,8 @@
     const c = resolve(action, ctx, surface);
     if (action.when && !action.when(c)) return false;
     // An action with nothing to run on is not disabled, it is absent: a menu
+    // listing every action a book could theoretically have is a menu nobody
+    // reads.
     return c.eligible.length > 0 || Boolean(action.submenu);
   }
 
@@ -148,7 +150,7 @@
       } else if (r.bottom > window.innerHeight) {
         menu.style.top = `${Math.max(4, window.innerHeight - r.height - 4)}px`;
       }
-      // A submenu opens to the right (`left: 100%`). When the menu ends up at
+      // A submenu opens to the right (`left: 100%`).
       const moved = menu.getBoundingClientRect();
       menu.classList.toggle("flip-sub", moved.right + SUBMENU_WIDTH > window.innerWidth);
     });
@@ -182,6 +184,8 @@
   }
 
   // Render `actions` into `host` as a bar of buttons: those marked `bar` that
+  // apply, in list order, then an overflow button opening the FULL menu for the
+  // same target, then the destructive ones.
   function menuButton(label, fill) {
     return barButton(label, (el) => {
       const menu = menuEl();
@@ -221,6 +225,8 @@
     counted,
     close,
     // Position and reveal #ctx-menu after filling it by hand — for a menu whose
+    // items aren't actions on a target (a column-visibility list) or whose items
+    // carry their own interaction (a remove that arms rather than asks).
     placeAt: (x, y) => {
       const menu = menuEl();
       if (menu) place(menu, { x, y });

@@ -1,4 +1,7 @@
 //! Pull a Scribe's handwritten ink — the pen strokes drawn *on* a sideloaded
+//! doc, stored in `.notebooks/<asin>!!PDOC!!notebook/nbk` — and import it against
+//! the host book, in the SAME pass as the annotation sync
+//! ([`crate::library::device::annotations::import_device_annotations`]).
 
 use std::collections::HashSet;
 
@@ -11,12 +14,15 @@ use crate::library::ink::CollectedInk;
 const PDOC_SUFFIX: &str = "!!PDOC!!notebook";
 
 /// Walk the device `.notebooks/` for OUR sideloaded-doc ink
+/// (`<content_id>!!PDOC!!notebook/nbk`) and pull each `nbk`.
 pub fn collect_device_ink(
     transport: &dyn Transport,
     known_asins: &HashSet<String>,
 ) -> Result<Vec<CollectedInk>> {
     let root = TPath::parse(".notebooks");
     // Resolve `.notebooks` ONCE and pull every OUR `nbk` by handle in one
+    // session (see [`Transport::read_files_in_children`]) — not a path-based
+    // `read()` per file, which re-walks the whole directory each call.
     let pulled = transport.read_files_in_children(
         &root,
         &|name| pdoc_asin(name).is_some_and(|id| known_asins.contains(&id)),
@@ -33,6 +39,7 @@ pub fn collect_device_ink(
 }
 
 /// The content_id of a `<id>!!PDOC!!notebook` dir (sideloaded-doc ink), or `None`
+/// for any other entry (a standalone-notebook uuid dir, etc.).
 fn pdoc_asin(dir_name: &str) -> Option<String> {
     dir_name
         .strip_suffix(PDOC_SUFFIX)

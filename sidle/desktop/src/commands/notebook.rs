@@ -122,6 +122,7 @@ pub async fn notebook_import_folder(
 }
 
 /// Progress for a notebook device-import: emitted as `notebook:import-progress`
+/// after each candidate so the frontend can show "Importing N/M…".
 #[derive(Clone, Serialize)]
 struct NotebookImportProgress {
     done: usize,
@@ -129,6 +130,7 @@ struct NotebookImportProgress {
 }
 
 /// Import notebooks straight off the connected Kindle — the toolbar's Import
+/// button.
 #[tauri::command]
 pub async fn notebook_import_device(
     app: AppHandle,

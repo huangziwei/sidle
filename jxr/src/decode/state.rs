@@ -318,6 +318,7 @@ pub struct MB {
     pub mb_qp_index_hp: usize,
 
     /// MBBuffer flat across components: `mb_buffer[c * MB_BUF_PER_COMP + pos]`
+    /// where `pos` ∈ 0..256.
     pub mb_buffer: Vec<i32>,
 }
 

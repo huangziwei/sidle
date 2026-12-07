@@ -36,7 +36,5 @@ pub use epub::{nav, opf};
 /// Trait for exporting books to specific formats.
 pub trait Exporter {
     /// Export the book to the provided writer.
-    ///
-    /// The writer can be:
     fn export<W: Write + Seek>(&self, book: &mut Book, writer: &mut W) -> io::Result<()>;
 }

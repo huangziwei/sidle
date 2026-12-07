@@ -135,6 +135,7 @@ impl Arena {
     }
 
     /// Reserve an id whose pattern is filled in later — the only way to build
+    /// the cycle a recursive `<define>` becomes after inlining.
     pub fn reserve(&mut self) -> PatternId {
         let id = PatternId(self.patterns.len() as u32);
         self.patterns.push(Pattern::Hole);

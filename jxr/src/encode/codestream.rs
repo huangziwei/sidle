@@ -7,7 +7,7 @@ use crate::decode::consts::*;
 
 /// `image_header` for a `width`×`height` image with the given `output_clr_fmt`
 /// (`OUT_YONLY` for grayscale, `OUT_RGB` for color). Mirrors
-/// `Decoder::image_header`. `width`/`height` are the true (unpadded) dims;
+/// `Decoder::image_header`.
 pub fn write_image_header(
     bw: &mut BitWriter,
     width: u32,
@@ -67,6 +67,8 @@ pub struct ImageHeaderSpec {
     /// Explicit window margins (top, left, bottom, right), each < 64, with
     /// `top + height + bottom` and `left + width + right` 16-aligned.
     /// Non-zero top/left ⇒ `windowing_flag = 1` and all four are emitted;
+    /// otherwise the flag stays 0 and bottom/right must equal the
+    /// decoder-derived 16-alignment pads (asserted).
     pub margins: (u32, u32, u32, u32),
     /// Tile column widths / row heights in MB units — EVERY tile including
     /// the last (the writer drops the last entry; the decoder re-derives it).
@@ -562,6 +564,7 @@ pub fn emit_codestream(
                 packets.push(tw.finish());
             } else {
                 // One writer per band; each PRESENT packet opens with its own
+                // common_tile_header.
                 let [mut dcw, mut lpw, mut hpw, mut fxw] = [
                     BitWriter::new(),
                     BitWriter::new(),

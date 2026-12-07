@@ -45,6 +45,7 @@ pub fn spawn(
                 let prev = guard.clone();
 
                 // Mass-storage refreshes `free_bytes` cheaply on every poll
+                // via `statvfs`.
                 if let (Some(new_info), Some(prev_info)) = (next.as_mut(), prev.as_ref()) {
                     let same_device = new_info.serial == prev_info.serial;
                     let is_mtp = matches!(new_info.transport, TransportKind::Mtp { .. });
@@ -102,6 +103,9 @@ pub fn spawn(
                     }
                     TransportKind::Mtp { .. } => {
                         // No DeDRM auto-pull: non-jailbroken (MTP-class)
+                        // Kindles have no `/dedrm` folder, and the jailbreak
+                        // that creates it isn't available for Scribe-and-later
+                        // firmware.
                         tauri::async_runtime::spawn(on_mtp_connect(
                             app.clone(),
                             state.clone(),
@@ -120,11 +124,15 @@ pub fn spawn(
 }
 
 /// Borrow the shared on-device transport, opening it the first time anyone
+/// asks.
 pub async fn ensure_transport(
     cell: &SharedTransport,
     device: &DeviceInfo,
 ) -> anyhow::Result<Arc<dyn Transport>> {
     // Hold the lock through the open. mtp-rs cannot tolerate two concurrent
+    // `MtpDevice::open_by_location` calls against the same USB device — the
+    // PTP transaction-ID counters interleave and the device returns mismatched
+    // response containers ("Transaction ID mismatch: expected 1, got 0").
     let mut guard = cell.lock().await;
     if let Some(t) = guard.as_ref() {
         return Ok(t.clone());
@@ -194,6 +202,7 @@ async fn sync_annotations_on_connect(
     let _ = app.emit("annotations:sync-start", ());
 
     // Borrow the shared transport up front (async path, since opening MTP
+    // routes through `spawn_blocking` itself).
     let shared = match ensure_transport(&transport, &device).await {
         Ok(t) => t,
         Err(e) => {
@@ -228,6 +237,7 @@ async fn sync_annotations_on_connect(
         .await;
 
     // Same MTP-stall recovery as the Tauri commands: on any error the cached
+    // session is likely talking to a wedged USB endpoint, so drop it.
     let evicted = matches!(result, Err(_) | Ok(Err(_)));
     if evicted {
         evict_transport(&transport).await;
@@ -434,6 +444,7 @@ async fn refresh_mtp_storage_info(
 }
 
 /// Re-read the connected device's free/total over the already-open transport
+/// and publish it into `state` + a follow-up `device:status` emit.
 pub async fn refresh_free_space(app: &AppHandle, state: &DeviceState, transport: &SharedTransport) {
     let device = match state.lock().await.clone() {
         Some(d) => d,
@@ -458,6 +469,9 @@ pub async fn refresh_free_space(app: &AppHandle, state: &DeviceState, transport:
         let mut guard = state.lock().await;
         match guard.as_mut() {
             // Same-device guard as `refresh_mtp_storage_info`: if the user
+            // unplugged (or swapped devices) between the mutation and this
+            // refresh, drop the result rather than stamping it onto whatever's
+            // connected now.
             Some(current) if current.serial == serial => {
                 current.free_bytes = Some(free);
                 current.total_bytes = Some(total);

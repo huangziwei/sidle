@@ -23,6 +23,9 @@ use crate::util::{decode_text, extract_xml_encoding, percent_decode};
 const MIN_CHAPTER_LINKS: usize = 3;
 
 // `MIN_SECTION_CONTENTS_LINKS` is the threshold for the Contents page *inside*
+// an already-evidenced volume span (`volume_groups`) — lower than
+// `MIN_CHAPTER_LINKS`, which has to tell a Contents page from noise across a
+// whole book.
 
 // ---------------------------------------------------------------------------
 // Proposer
@@ -81,7 +84,7 @@ pub(super) fn propose_from_pkg(
     opf_base: &str,
     opf_str: &str,
 ) -> Vec<TocEntry> {
-    // 1. The book's own authored TOC (NCX / nav doc). Whatever else is found, it
+    // 1. The book's own authored TOC (NCX / nav doc).
     let declared = existing_declared_toc(pkg, opf, opf_base);
 
     // 2. The densest in-body Contents-page link cluster, else — only when neither it
@@ -102,6 +105,7 @@ pub(super) fn propose_from_pkg(
     };
 
     // 3. Merge, in spine order: every declared entry survives, and a derived one
+    //    joins it wherever the declared TOC doesn't already reach.
     let positions: HashMap<&str, usize> = spine
         .iter()
         .enumerate()
@@ -526,7 +530,7 @@ pub fn set_toc(epub_bytes: &[u8], entries: &[TocEntry]) -> io::Result<Vec<u8>> {
     let mut opf_str = opf_raw;
     let mut opf_dirty = false;
 
-    // Whichever nav document the book already has is rewritten. A *missing* one
+    // Whichever nav document the book already has is rewritten.
     let epub2 = opf.version.starts_with('2');
 
     // --- nav doc (EPUB 3) ---
@@ -937,6 +941,7 @@ mod tests {
     }
 
     /// Repair fixes a book's TOC; it does not change which EPUB version the book
+    /// is.
     #[test]
     fn repair_does_not_change_the_books_epub_version() {
         let ids = r#"<dc:identifier id="uid">urn:uuid:versioned</dc:identifier>"#;

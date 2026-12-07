@@ -58,6 +58,7 @@ pub fn declared_spine_misordering(epub_bytes: &[u8]) -> io::Result<Misordering> 
 }
 
 /// The spine in the order the book's own navigation implies, ready for a human
+/// to adjust and commit.
 pub fn propose_spine(epub_bytes: &[u8]) -> io::Result<Vec<SpineDoc>> {
     let a = analyze(epub_bytes)?;
     Ok(a.proposed.into_iter().map(|i| a.docs[i].clone()).collect())

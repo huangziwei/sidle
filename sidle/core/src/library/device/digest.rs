@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::deploy::sha256_bytes;
 
-/// What one `metadata` call says about a file. Any change to any field means
+/// What one `metadata` call says about a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stamp {
     pub mtime_ms: u64,

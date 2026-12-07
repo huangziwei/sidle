@@ -111,6 +111,7 @@ fn try_opt<'i, T>(
 }
 
 /// Parse the `font` shorthand:
+/// `[ <style> || <variant> || <weight> || <stretch> ]? <size> [ / <line-height> ]? <family>#`
 pub(crate) fn parse_font_shorthand(input: &mut Parser<'_, '_>) -> Vec<Declaration> {
     let mut style: Option<FontStyle> = None;
     let mut variant: Option<FontVariant> = None;
@@ -225,8 +226,6 @@ fn parse_one_family_name(input: &mut Parser<'_, '_>) -> Option<String> {
 // ============================================================================
 
 /// Parse a @font-face block and return a FontFace if successful.
-///
-/// @font-face rules have the form:
 pub(crate) fn parse_font_face_block(input: &mut Parser<'_, '_>) -> Option<FontFace> {
     let mut font_family: Option<String> = None;
     let mut font_weight = FontWeight::NORMAL;

@@ -1,4 +1,8 @@
 //! On-device app deploy — pushes every app in the fleet onto a jailbroken
+//! Kindle over a cable: the picker (its armv7 binary, launcher wrapper, KUAL
+//! metadata, the `documents/Sidle.sh` tile, a freshly rendered
+//! `etc/server.conf` and the CA at `etc/ca.pem`), and whatever else is
+//! registered.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -242,6 +246,7 @@ pub enum DeployFileInstallResult {
     /// Nothing to write: the bytes for this slot could not be produced. Only
     /// `etc/server.conf` reaches it, with no LAN address or no server token.
     /// The device copy was never compared, which separates it from `Skipped`;
+    /// nothing went wrong, which separates it from `Failed`.
     SourceMissing { device_path: String },
     /// Write failed. The rest of the install continues, leaving a recoverable
     /// state.
@@ -258,6 +263,7 @@ enum Source {
     File(PathBuf),
     /// Bytes computed live. `None` says the inputs to compute them are
     /// unavailable, and the slot reports [`DeployFileState::SourceMissing`]
+    /// while the deploy carries on.
     Rendered(Option<String>),
 }
 

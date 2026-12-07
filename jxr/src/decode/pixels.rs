@@ -1,4 +1,7 @@
 //! Consumer-grade pixel buffer: packs a [`DecodedImage`]'s raw `i32` planes
+//! into interleaved little-endian samples with an explicit layout, so callers
+//! don't need to know the per-bitdepth value conventions (clamping, float
+//! bit patterns, RGBE, …).
 
 use super::consts::*;
 use super::decoder::DecodedImage;

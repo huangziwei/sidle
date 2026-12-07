@@ -32,7 +32,7 @@ pub enum Apply {
     Staged,
 }
 
-/// [`Apply::Staged`] for a path in [`STAGED`], [`Apply::Direct`] for the rest.
+/// [`Apply::Staged`] for a path in `STAGED`, [`Apply::Direct`] for the rest.
 pub fn apply_for(mount_rel: &str) -> Apply {
     if STAGED.contains(&mount_rel) {
         Apply::Staged
@@ -49,7 +49,7 @@ pub fn is_payload(file_name: &str) -> bool {
         || file_name.ends_with(BUILD_STAMP_SUFFIX))
 }
 
-/// Whether `mount_rel` is in [`PER_INSTALL`].
+/// Whether `mount_rel` is in `PER_INSTALL`.
 pub fn is_per_install(mount_rel: &str) -> bool {
     PER_INSTALL.contains(&mount_rel)
 }

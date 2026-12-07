@@ -89,6 +89,7 @@
     }
 
     // Replace the selection with the inclusive range anchorId..toId over the
+    // current display order.
     selectRangeFromAnchor(anchorId, toId) {
       this.lastClicked = anchorId;
       this.selected = new Set();

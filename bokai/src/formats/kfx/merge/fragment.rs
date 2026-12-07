@@ -24,7 +24,7 @@ impl YJFragment {
     }
 }
 
-/// Calibre's `PREFERED_FRAGMENT_TYPE_ORDER`. Fragments are emitted in this
+/// Calibre's `PREFERED_FRAGMENT_TYPE_ORDER`.
 pub const PREFERED_FRAGMENT_TYPE_ORDER: &[&str] = &[
     "$ion_symbol_table",
     "$270",

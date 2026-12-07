@@ -86,6 +86,7 @@ export function charOffsetIn(eidEl, node, nodeOffset) {
 }
 
 // A DOM Range (a user selection) → { eid_start, off_start, eid_end, off_end }, or
+// null if either boundary isn't inside a [data-eid] element.
 export function anchorFromRange(doc, range) {
   if (!range || range.collapsed) return null;
   const startEl = eidElementOf(range.startContainer);
@@ -114,6 +115,8 @@ export function anchorFromRange(doc, range) {
 }
 
 // Reconstruct an annotation's base text from the live DOM, slicing each
+// [data-eid] element it spans by the stored offsets (ruby excluded, end
+// inclusive) — the same per-element walk `annotationRects` paints over.
 export function baseTextOf(doc, ann) {
   if (ann.eid_start == null) return "";
   const all = [...doc.querySelectorAll("[data-eid]")];
@@ -126,6 +129,8 @@ export function baseTextOf(doc, ann) {
   if (ei < si) ei = si;
   let out = "";
   // [data-eid] elements nest — a heading wrapper holds the same words as the
+  // span inside it, and the source gives the wrapper a position but no text of
+  // its own.
   let outer = null;
   for (let i = si; i <= ei; i++) {
     const el = all[i];
@@ -134,6 +139,8 @@ export function baseTextOf(doc, ann) {
     const text = baseString(el);
     const from = el === startEl ? (ann.off_start ?? 0) : 0;
     // An end offset that lands inside a skipped descendant is measured in that
+    // descendant's frame, not this one's, so the range runs to the end of the
+    // container instead.
     const to = el === endEl ? (ann.off_end ?? 0) + 1 : text.length;
     out += text.slice(from, Math.min(to, text.length));
   }

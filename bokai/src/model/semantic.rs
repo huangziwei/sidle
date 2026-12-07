@@ -48,6 +48,8 @@ pub struct SemanticMap {
     /// The source's own element id for this node, when the format has such a
     /// namespace (a KFX `eid`). This is the identifier a reading device
     /// persists in an annotation — the same key [`crate::model::PositionMap`]
+    /// and [`crate::model::SourceText`] are indexed by — so carrying it on the
+    /// node is what lets a renderer mark up the element a stored handle names.
     source_element: HashMap<NodeId, i64>,
     /// The source's own word segmentation for this node, carried verbatim: KFX's
     /// `$696 word_boundary_list`, a run-length list over the element's offset space.
@@ -450,6 +452,7 @@ impl SemanticMap {
     /// Resolve all `src` and `href` paths using the provided resolver function.
     ///
     /// This is used to canonicalize relative paths (e.g., `../images/photo.jpg`)
+    /// to absolute archive paths (e.g., `OEBPS/images/photo.jpg`).
     pub fn resolve_paths<F>(&mut self, resolver: F)
     where
         F: Fn(&str) -> String,

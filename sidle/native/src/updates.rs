@@ -9,8 +9,7 @@ use crate::api::{self, Book};
 use crate::config::ServerConfig;
 use crate::device_state;
 
-/// The picker's record of the KFX revision it last wrote for each on-device file,
-/// keyed by the frozen filename. Lives under `extensions/sidle/`, not the book dir.
+/// The KFX revision last written to each on-device file, keyed by its frozen filename.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Revs(pub HashMap<String, i64>);
@@ -32,8 +31,7 @@ impl Revs {
     }
 }
 
-/// Record the rev a fresh download landed, so the update pass has a baseline and
-/// won't re-pull it. Called from the normal download flow. Best-effort.
+/// Record in `state_path` that `device_filename` holds revision `kfx_rev`. Best-effort.
 pub fn record_download(state_path: &Path, device_filename: &str, kfx_rev: i64) {
     let mut revs = Revs::load(state_path);
     revs.0.insert(device_filename.to_string(), kfx_rev);
@@ -42,17 +40,16 @@ pub fn record_download(state_path: &Path, device_filename: &str, kfx_rev: i64) {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct UpdateReport {
-    /// Files whose bytes we re-pulled in place.
+    /// Files re-downloaded in place.
     pub updated: usize,
-    /// On-device files considered (matched to a library book).
+    /// On-device files matched to a library book.
     pub matched: usize,
-    /// Downloads that failed (left the original file untouched).
+    /// Failed downloads; each leaves its original file in place.
     pub failed: usize,
 }
 
 impl UpdateReport {
-    /// A toast line, or `None` when there was nothing to update (the common case
-    /// — don't clutter the sync banner with "0 updated").
+    /// A toast line, or `None` when nothing was updated and nothing failed.
     pub fn summary(&self) -> Option<String> {
         if self.updated == 0 && self.failed == 0 {
             return None;
@@ -69,29 +66,26 @@ impl UpdateReport {
     }
 }
 
-/// What the update pass should do with one on-device file.
+/// What `pull_updates` does with one on-device file.
 #[derive(Debug, PartialEq, Eq)]
 enum Plan {
-    /// Server has a newer revision → re-download in place, then record `rev`.
+    /// Re-download the file in place, then record `rev`.
     Update { rev: i64 },
-    /// Up to date (or first-seen and not drifted) → record `rev`, no transfer.
+    /// Record `rev` without a transfer.
     Record { rev: i64 },
-    /// No usable server rev → leave the file alone.
+    /// Leave the file and its record alone.
     Skip,
 }
 
-/// The `<base>` of a `<base>.<sha8>.kfx` name — the library basename, which a
-/// reconvert never changes (only the sha8 / bytes do). The stable key that links
-/// a drifted on-device file back to its library book.
+/// The `<base>` of a `<base>.<sha8>.kfx` name, the library basename.
 fn kfx_stem(name: &str) -> &str {
     name.strip_suffix(".kfx")
         .and_then(|s| s.rsplit_once('.'))
         .map_or(name, |(stem, _sha)| stem)
 }
 
-/// Resolve an on-device file to a library book: by the sha8 identity first
-/// (steady state), then by the basename stem (a book reconverted before we
-/// tracked revs — its device sha8 drifted but the basename didn't).
+/// Resolve an on-device file to a library book: by its sha8 first, then by its
+/// basename stem.
 pub fn match_book<'a>(device_file: &str, books: &'a [Book]) -> Option<&'a Book> {
     let sha8 = device_state::extract_sha8(device_file)?;
     if let Some(b) = books
@@ -106,18 +100,18 @@ pub fn match_book<'a>(device_file: &str, books: &'a [Book]) -> Option<&'a Book> 
         .find(|b| b.device_filename.as_deref().map(kfx_stem) == Some(stem))
 }
 
-/// Decide what to do with one matched file given the rev we last recorded for it.
+/// Decide what to do with one matched file, given the rev recorded for it.
 fn plan_for(device_file: &str, book: &Book, recorded: Option<i64>) -> Plan {
     let rev = book.kfx_rev;
     if rev == 0 {
-        // Older server, or a row with no KFX — nothing to compare against.
+        // A `kfx_rev` of 0 carries no revision to compare against.
         return Plan::Skip;
     }
     match recorded {
-        Some(r) if r == rev => Plan::Record { rev }, // known & unchanged
-        Some(_) => Plan::Update { rev },             // known & the desktop moved it
+        Some(r) if r == rev => Plan::Record { rev },
+        Some(_) => Plan::Update { rev },
         None => {
-            // First time we've seen this file. If its frozen sha8 still equals
+            // `drifted`: the sha8 in `device_file` does not prefix `kfx_sha256`.
             let drifted = device_state::extract_sha8(device_file)
                 .zip(book.kfx_sha256.as_deref())
                 .map(|(dev, srv)| !srv.starts_with(dev))
@@ -131,7 +125,9 @@ fn plan_for(device_file: &str, book: &Book, recorded: Option<i64>) -> Plan {
     }
 }
 
-/// Re-download, in place, every on-device book the desktop has a newer revision
+/// Re-download, in place, each file in `dir` whose `plan_for` is `Plan::Update`.
+/// `on_book(current, total, title)` precedes each transfer and `log` takes each
+/// file's outcome; a failed transfer counts in `UpdateReport::failed`.
 pub fn pull_updates(
     agent: &ureq::Agent,
     cfg: &ServerConfig,
@@ -144,8 +140,7 @@ pub fn pull_updates(
     let mut revs = Revs::load(state_path);
     let mut report = UpdateReport::default();
 
-    // First pass: classify. Records (no transfer) apply immediately; updates are
-    // collected so the toast can count "N of M".
+    // `Plan::Record` applies at once; `Plan::Update` joins `to_update`.
     let mut to_update: Vec<(String, &Book, i64)> = Vec::new();
     for file in device_state::scan_downloaded_files(dir) {
         let Some(book) = match_book(&file, books) else {
@@ -220,13 +215,13 @@ mod tests {
                 100,
             ),
         ];
-        // Exact identity.
+        // A sha8 match.
         let hit = match_book("[Homer] The Iliad (2023).632717c8.kfx", &books).unwrap();
         assert_eq!(hit.kfx_sha256.as_deref(), Some("632717c800aa"));
-        // Drifted device sha8 (faf30ffb) — resolves by stem to the Iliad.
+        // `faf30ffb` matches no sha; the stem matches the Iliad.
         let hit = match_book("[Homer] The Iliad (2023).faf30ffb.kfx", &books).unwrap();
         assert_eq!(hit.kfx_sha256.as_deref(), Some("632717c800aa"));
-        // A stem we don't have.
+        // An unknown stem.
         assert!(match_book("[Nobody] Unknown (1999).deadbeef.kfx", &books).is_none());
     }
 
@@ -234,21 +229,21 @@ mod tests {
     fn plan_records_baseline_then_detects_change() {
         let b = book("632717c800aa", "[Homer] The Iliad (2023).632717c8.kfx", 100);
         let file = "[Homer] The Iliad (2023).632717c8.kfx";
-        // First sight, identity matches → just record, don't pull.
+        // Unrecorded, sha8 matching → record.
         assert_eq!(plan_for(file, &b, None), Plan::Record { rev: 100 });
-        // Recorded and unchanged → nothing.
+        // Recorded at the book's rev → record.
         assert_eq!(plan_for(file, &b, Some(100)), Plan::Record { rev: 100 });
-        // Desktop reconverted (rev moved) → pull.
+        // Recorded at another rev → update.
         assert_eq!(plan_for(file, &b, Some(80)), Plan::Update { rev: 100 });
     }
 
     #[test]
     fn plan_pulls_drifted_book_on_first_sight() {
-        // Device file frozen at the old sha8; the library identity has drifted.
+        // `drifted_file`'s sha8 does not prefix the book's `kfx_sha256`.
         let b = book("632717c800aa", "[Homer] The Iliad (2023).632717c8.kfx", 100);
         let drifted_file = "[Homer] The Iliad (2023).faf30ffb.kfx";
         assert_eq!(plan_for(drifted_file, &b, None), Plan::Update { rev: 100 });
-        // But once recorded at the current rev, it settles (no re-pull loop).
+        // Recorded at the book's rev → record.
         assert_eq!(
             plan_for(drifted_file, &b, Some(100)),
             Plan::Record { rev: 100 }

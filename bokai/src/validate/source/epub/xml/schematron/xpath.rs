@@ -1179,6 +1179,9 @@ fn effective_boolean(seq: &[Item], doc: &Document) -> Result<bool, XPathError> {
         [Item::Num(n)] => *n != 0.0 && !n.is_nan(),
         [Item::Node(_)] => true,
         // A sequence of more than one item is true iff it starts with a node;
+        // anything else is a type error in XPath, but here it can only come
+        // from a schema doing something this port does not model, and a `false`
+        // verdict is the one that cannot invent a finding.
         [first, ..] => matches!(first, Item::Node(_)) || !string_value(first, doc).is_empty(),
     })
 }

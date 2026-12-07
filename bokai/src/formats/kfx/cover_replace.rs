@@ -69,10 +69,14 @@ pub fn replace_cover(kfx_bytes: &[u8], new_image: &[u8]) -> Result<Vec<u8>, KfxE
     let flip_format = original_format.as_deref() != Some("jpg");
 
     // A cover resolved by the loader but *not* declared by `cover_image`
+    // metadata is a "loc-0" cover: the book opens on a full-page cover image and
+    // the loader inferred it from the first section.
     let backfill_cover_meta = !metadata_declares_cover(&book);
 
     // 3. Rewrite the container through the shared edit harness: swap the two
     //    cover entities (and, for a loc-0 cover, backfill the metadata pointer);
+    //    the harness passes every other entity through byte-for-byte and
+    //    recomputes the index-table offsets + payload sha1.
     let jpg_sym = symbol_id_for_name("jpg").unwrap_or(285);
     let mut swapped_media = false;
     let out = edit_container(kfx_bytes, |e| {
@@ -110,6 +114,8 @@ pub fn replace_cover(kfx_bytes: &[u8], new_image: &[u8]) -> Result<Vec<u8>, KfxE
 
     if !swapped_media {
         // The declared cover has no backing `bcRawMedia` — the whole container
+        // is image-less (its image data lives in a companion resource container
+        // that was never imported).
         return Err(KfxError::InvalidKfx(format!(
             "cover bcRawMedia for {cover_location:?} not found (image-less container)"
         )));
@@ -130,6 +136,8 @@ fn external_resource_location(raw_entity: &[u8]) -> Option<String> {
 }
 
 /// True if the book already declares `cover_image` in either metadata shape:
+/// the `$258` (`$424`) field or a `kindle_title_metadata` `cover_image` key
+/// inside `book_metadata` ($490).
 fn metadata_declares_cover(book: &loader::BookData) -> bool {
     if let Some(m) = book
         .by_type

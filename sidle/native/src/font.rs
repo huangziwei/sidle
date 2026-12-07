@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn control_characters_never_reach_the_rasterizer() {
-        // A banner message joins its clauses with `\n`. No face has U+000A, so
+        // A banner message joins its clauses with `\n`.
         for c in ['\n', '\r', '\t', '\u{0}', '\u{7F}', '\u{85}'] {
             assert!(is_invisible(c), "{c:?} would draw as a box");
         }

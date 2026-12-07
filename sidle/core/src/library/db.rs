@@ -68,7 +68,7 @@ pub struct BookRow {
     pub search_key: String,
 }
 
-/// Schema version [`migrate`] stamps into `PRAGMA user_version`.
+/// Schema version `migrate` stamps into `PRAGMA user_version`.
 pub const SCHEMA_VERSION: i64 = 28;
 
 /// A borrowable handle to the library database.
@@ -2079,7 +2079,7 @@ fn default_notebook_title(updated_at: &str) -> String {
 }
 
 /// Insert a notebook, defaulting its title to the first-import datetime
-/// ([`default_notebook_title`]). A known uuid updates page count, content hash
+/// (`default_notebook_title`). A known uuid updates page count, content hash
 /// and `updated_at`. Returns the row id.
 pub fn upsert_notebook(
     conn: &Connection,
@@ -2121,7 +2121,7 @@ pub fn backfill_notebook_updated_at(
     Ok(())
 }
 
-/// Set [`default_notebook_title`] on the `notebooks` row `uuid`, where its
+/// Set `default_notebook_title` on the `notebooks` row `uuid`, where its
 /// `title` is `'Notebook'` or empty.
 pub fn backfill_notebook_default_title(
     conn: &Connection,

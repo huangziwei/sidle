@@ -74,7 +74,7 @@ impl Transport for MassStorageTransport {
                 .with_context(|| format!("create {}", parent.display()))?;
         }
         let tmp = with_partial_suffix(&dest_full);
-        // Plain read/write rather than `std::fs::copy`. On macOS, copy uses
+        // Plain read/write rather than `std::fs::copy`.
         {
             let mut src = std::fs::File::open(src_local)
                 .with_context(|| format!("open {}", src_local.display()))?;
@@ -84,6 +84,8 @@ impl Transport for MassStorageTransport {
             let mut buf = vec![0u8; 256 * 1024];
             let mut done = 0u64;
             // Force the page cache out to the device every few MiB and report
+            // progress only AFTER the flush, so `done` reflects bytes actually
+            // ON the Kindle.
             const FLUSH_EVERY: u64 = 4 * 1024 * 1024;
             let mut since_sync = 0u64;
             on_progress(0, total);

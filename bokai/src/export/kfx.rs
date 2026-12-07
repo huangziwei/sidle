@@ -102,6 +102,7 @@ fn build_kfx_container(
     // No Ion generation.
 
     // A standalone cover section: the EPUB cover image differs from the first
+    // spine chapter's image.
     let asset_paths: Vec<_> = book.list_assets().to_vec();
     let cover_image = book.metadata().cover_image.clone();
     let first_chapter_id = book.spine().first().map(|e| e.id);
@@ -823,29 +824,22 @@ fn build_book_metadata_fragment(
 
     // book_id: reuse `meta.identifier` with the KFX shape (23-char URL-safe
     // Base64), else derive deterministically. Stable across a round trip.
-    let book_id = if !meta.identifier.is_empty() {
-        if looks_like_kfx_book_id(&meta.identifier) {
-            Some(meta.identifier.clone())
-        } else {
-            Some(generate_book_id(&meta.identifier))
-        }
+    let book_id = if looks_like_kfx_book_id(&meta.identifier) {
+        meta.identifier.clone()
     } else {
-        None
+        generate_book_id(&meta.identity())
     };
 
-    // ASIN from `kfx::metadata::resolve_export_asin`
-    let asin = crate::formats::kfx::metadata::resolve_export_asin(meta);
-
     // `content_id` mirrors the ASIN, the device `.sdr` state key.
-    let content_id = asin.clone();
+    let asin = crate::formats::kfx::metadata::resolve_export_asin(meta);
 
     let meta_ctx = MetadataContext {
         version: Some(env!("CARGO_PKG_VERSION")),
         cover_resource_name,
         asset_id: Some(container_id),
-        book_id,
-        asin,
-        content_id,
+        book_id: Some(book_id),
+        asin: Some(asin.clone()),
+        content_id: Some(asin),
         has_publisher_fonts: ctx.has_publisher_fonts,
     };
 
@@ -2306,6 +2300,7 @@ fn build_chapter_entities(
         .unwrap_or_else(|| ctx.next_fragment_id());
 
     // 2. GENERATE: `ir_to_tokens` builds Tokens from the Schema;
+    //    `tokens_to_ion` splits structure into Ion and text into `ctx.text_accumulator`.
     let tokens = ir_to_tokens(chapter, ctx);
     let storyline_content_list = tokens_to_ion(&tokens, ctx);
 
@@ -6136,6 +6131,59 @@ fn build_pdf_container_entity_map_fragment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn kfx_from_epub_with(identifiers: &str) -> crate::formats::kfx::loader::BookData {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut put = |name: &str, body: &str| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        };
+        put("mimetype", "application/epub+zip");
+        put(
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        );
+        put(
+            "content.opf",
+            &format!(
+                r#"<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="ASIN">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">{identifiers}
+    <dc:title>朝の献立</dc:title>
+    <dc:creator>山田 花子</dc:creator>
+    <dc:language>ja</dc:language>
+  </metadata>
+  <manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c"/></spine>
+</package>"#
+            ),
+        );
+        put(
+            "c.xhtml",
+            r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body><p>Text.</p></body></html>"#,
+        );
+        let epub = zip.finish().unwrap().into_inner();
+        let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
+        let mut kfx = std::io::Cursor::new(Vec::new());
+        book.export(crate::Format::Kfx, &mut kfx).unwrap();
+        crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn every_export_carries_the_key_a_kindle_reads_the_book_by() {
+        let by_asin =
+            kfx_from_epub_with(r#"<dc:identifier id="ASIN">B00EXAMPL3</dc:identifier>"#).metadata;
+        let none = kfx_from_epub_with("").metadata;
+        for meta in [&by_asin, &none] {
+            let asin = meta.asin.as_deref().expect("an ASIN");
+            assert_eq!(asin.len(), 32);
+            assert_ne!(asin, "B00EXAMPL3");
+            assert!(looks_like_kfx_book_id(&meta.identifier));
+        }
+        assert_ne!(by_asin.asin, none.asin);
+    }
 
     #[test]
     fn test_build_symbol_table_ion() {

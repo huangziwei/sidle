@@ -1,6 +1,9 @@
 //! AZW3/KF8 format importer - handles all IO with lazy loading.
 //!
 //! AZW3 files use the KF8 (Kindle Format 8) structure with:
+//! - Skeleton files for HTML structure
+//! - Div elements for content fragments
+//! - NCX index for table of contents
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -34,7 +37,7 @@ pub struct Azw3Importer {
     /// Record offset for KF8 content (0 for pure KF8, >0 for combo files).
     record_offset: usize,
 
-    /// PDB record index of the first image record. For pure KF8 this equals
+    /// PDB record index of the first image record.
     image_record_base: usize,
 
     /// File length.
@@ -67,6 +70,7 @@ pub struct Azw3Importer {
     reassembled: Option<ReassembledFlow>,
 
     /// `aid` attribute values that are link targets (some `kindle:pos:fid`
+    /// link or NCX position resolves to them).
     linked_aids: Option<HashSet<String>>,
 
     /// Cached chapter content.
@@ -529,7 +533,7 @@ impl Azw3Importer {
         let mut toc_positions = HashMap::new();
         let toc = {
             let nodes = build_toc_from_ncx(&ncx, |entry| {
-                // KF8 entries carry a pos_fid (frag_idx, offset). The absolute
+                // KF8 entries carry a pos_fid (frag_idx, offset).
                 let (file_num, frag) = if let Some((frag_idx, offset)) = entry.pos_fid {
                     let fnum = elems
                         .get(frag_idx as usize)
@@ -610,6 +614,10 @@ impl Azw3Importer {
         importer.embed_paths = importer.embed_asset_paths();
 
         // Cover fallback: older Japanese-Amazon kindlegen output omits
+        // EXTH 201 and only carries the cover ref in EXTH 129's KF8
+        // `kindle:embed:NNNN` form, whose 1-based resource-index scheme
+        // doesn't map cleanly to the image-only subset (decoded indices
+        // overshoot by 1–2 vs the actual cover).
         if importer.metadata.cover_image.is_none()
             && let Some(first_image) = importer.assets.iter().find(|p| p.starts_with("images"))
         {
@@ -770,6 +778,8 @@ impl Azw3Importer {
             })?;
 
         // Inline SVG flow content where the body uses
+        // `<img src="kindle:flow:NNNN..."/>` to reference a full-page
+        // illustration wrapper.
         let inlined = transform::inline_svg_flows(&content, &self.kf8.flow_table, text);
 
         // Transform kindle: references to standard EPUB-style paths
@@ -804,6 +814,7 @@ impl Azw3Importer {
     }
 
     /// Drop `styles/styleNNNN.css` asset entries that correspond to flows
+    /// whose actual content is SVG (full-page illustration wrappers).
     fn prune_svg_flow_assets(&mut self) {
         if self.text_cache.is_none() {
             self.text_cache = self.extract_text().ok();
@@ -833,7 +844,7 @@ impl Azw3Importer {
     fn discover_assets(&self) -> Vec<PathBuf> {
         let mut assets = Vec::new();
 
-        // Stylesheets from the flow table. Flow 0 is HTML body; flows 1..N
+        // Stylesheets from the flow table.
         for css_idx in 0..self.kf8.flow_table.len().saturating_sub(1) {
             assets.push(PathBuf::from(format!("styles/style{:04}.css", css_idx)));
         }

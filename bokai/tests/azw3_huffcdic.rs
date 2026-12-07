@@ -37,6 +37,7 @@ fn huff_azw3_imports_and_decompresses_toc_text() {
 }
 
 /// The TOC test above can pass with a subtly broken decoder, because its short
+/// strings are few enough to land on correctly-decoded codes.
 #[test]
 fn huff_azw3_body_text_decodes_without_corruption() {
     let mut book =

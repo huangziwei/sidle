@@ -137,6 +137,7 @@ mod tests {
     }
 
     /// A publisher is free to run a volume's cover and its title plate together
+    /// on one page.
     #[test]
     fn a_cover_run_together_with_a_title_plate_is_still_a_page_of_pictures() {
         let pair = "<html><body><div><img src=\"cover.jpg\"/></div>\

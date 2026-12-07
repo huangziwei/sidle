@@ -35,8 +35,6 @@ impl GlobalStylePool {
     }
 
     /// Merge styles from a chapter into the global pool.
-    ///
-    /// This method:
     pub fn merge(&mut self, chapter_idx: usize, chapter: &Chapter) {
         // Ensure remaps vec is large enough
         while self.remaps.len() <= chapter_idx {
@@ -82,7 +80,7 @@ impl GlobalStylePool {
 /// from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceElements {
-    /// Omit them — the shape a container ships. A reading device's element
+    /// Omit them — the shape a container ships.
     Omit,
     /// Stamp `data-eid="<id>"` on the element each source id maps to, so a
     /// renderer can resolve an `(element, offset)` handle to a DOM range.
@@ -139,6 +137,9 @@ pub enum InlineStyleEmit {
 }
 
 /// Source-style resolution for normalized synthesis when the importer
+/// declares a style program: maps each node's `semantics.class` to the
+/// emitted class attribute and its `semantics.style` to a promoted class
+/// or an inline `style` attribute.
 pub struct SourceStyles<'a> {
     /// Raw source style name → sanitized class name (`None` = the style
     /// produced no declarations, so no class attribute).
@@ -162,6 +163,8 @@ pub fn normalize_book_with(
     let max_workers = book.max_workers();
 
     // =========================================================================
+    // Pass 1: Load all chapters and merge styles
+    // =========================================================================
 
     let mut global_styles = GlobalStylePool::new();
     let mut ir_chapters: Vec<(ChapterId, String, Arc<Chapter>)> = Vec::with_capacity(spine.len());
@@ -184,12 +187,17 @@ pub fn normalize_book_with(
     }
 
     // =========================================================================
+    // Generate unified CSS
+    // =========================================================================
     let css_program = book.stylesheet_program();
     let (css_text, source_style_maps, css_artifact) = match &css_program {
         Some(program) => {
             // One walk collects both style channels: used named classes and
             // per-node inline declarations. Class attributes reference every
             // used style whose conversion yields any declaration;
+            // stylesheet rules additionally drop spec-default declarations
+            // (a rule pruned to empty vanishes from the sheet while its
+            // class attribute stays — both render identically).
             let mut used: HashSet<String> = HashSet::new();
             let mut pruned_of_raw: HashMap<String, Option<String>> = HashMap::new();
             let mut inline_occurrences: Vec<String> = Vec::new();
@@ -292,6 +300,7 @@ pub fn normalize_book_with(
 
     // =========================================================================
     // Link resolution (normalized-only sources)
+    // =========================================================================
     let resolve_links = book.requires_normalized_export();
     if resolve_links {
         let anchor_chapters: Vec<(ChapterId, Arc<Chapter>)> = ir_chapters
@@ -340,12 +349,16 @@ pub fn normalize_book_with(
     };
 
     // =========================================================================
+    // Pass 2: Synthesize XHTML with remapped styles
+    // =========================================================================
 
     let mut chapters = Vec::with_capacity(ir_chapters.len());
     let mut all_assets = HashSet::new();
     let language = book.metadata().language.clone();
 
     // What the source actually holds, so an `<img>` naming something absent
+    // degrades instead of shipping a dangling reference (see
+    // `dom_synth::Builder::emit_image`).
     let available_assets: HashSet<String> = match book.bundled_assets() {
         Some(paths) => paths
             .iter()
@@ -359,6 +372,8 @@ pub fn normalize_book_with(
     };
 
     // Declared style program: build each chapter through the shared XHTML
+    // DOM + consolidation passes — the same code calibre serializes with, so
+    // chapter files keep calibre's byte shape.
     if let Some(src) = &source_styles {
         let mut link_map: HashMap<String, LinkOutcome> = HashMap::new();
         for (_, _, ch) in &ir_chapters {

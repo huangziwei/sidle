@@ -57,6 +57,8 @@ impl Report {
     }
 
     /// Lower these EPUB violations into the unified
+    /// [`crate::validate::Finding`] model the book
+    /// editor consumes (via [`crate::validate::source::validate`]).
     pub fn into_findings(self) -> Vec<crate::validate::Finding> {
         self.violations
             .into_iter()
@@ -233,6 +235,9 @@ pub enum Rule {
     // XML document is not well-formed / namespace-well-formed (epubcheck RSC-016).
     MalformedXml,
     /// The schema channel: a RELAX NG grammar or a Schematron assertion
+    /// rejected the document ([`xml::engine`]). epubcheck funnels every such
+    /// verdict through one id, `RSC-005`, with `RSC-017` for the assertions
+    /// whose message marks itself a warning.
     SchemaViolation,
     SchemaWarning,
     /// The two defects epubcheck reports from its document-rewrite step: an invalid
@@ -247,6 +252,10 @@ pub enum Rule {
     ViewportPropertyRepeated,
     SvgFixedLayoutNoViewBox,
     /// Stylesheet-facing content rules: an untitled alternate stylesheet
+    /// (`CSS-015`), an empty CSS `url()` (`CSS-002`), a property an EPUB style
+    /// sheet may not carry (`CSS-001`), a stylesheet that stops making sense
+    /// (`CSS-008`), and a stylesheet that is not UTF-8 (`CSS-004`, with
+    /// `CSS-003` for the UTF-16 case epubcheck rates a warning).
     AlternateStylesheetNoTitle,
     EmptyCssReference,
     ForbiddenCssProperty,
@@ -615,6 +624,11 @@ impl Rule {
         use crate::validate::Severity;
         match self {
             // The rules epubcheck rates below Error: undeclared extra resources
+            // (OPF-003), UTF-16 in a non-XHTML resource (RSC-027), an invalid
+            // UUID identifier (OPF-085), a non-recommended date syntax in
+            // EPUB 3 (OPF-053), a schema assertion that marks its own message a
+            // warning (RSC-017), and a UTF-16 stylesheet (CSS-003 — the same
+            // split as RSC-027 for a UTF-16 XML resource).
             Rule::FileNotInManifest
             | Rule::XmlEncodingUtf16
             | Rule::IdentifierInvalidUuid
@@ -875,6 +889,9 @@ pub fn validate(epub_bytes: &[u8]) -> Report {
 }
 
 /// The XML-resource checks that read a resource's bytes: character encoding
+/// (RSC-028 / HTM-058 / RSC-027), then — for the resources that decode as UTF-8
+/// — XML version (HTM-001), external entities (HTM-003), and the DOCTYPE rules
+/// (HTM-004 / OPF-073).
 fn check_xml_resources(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -915,6 +932,8 @@ fn check_xml_resources(
 }
 
 /// **RSC-005 / RSC-017** — the schema channel, over every resource epubcheck
+/// schema-validates: the two OCF metadata files, the package document, and each
+/// manifest item whose media type a schema covers.
 #[allow(clippy::too_many_arguments)]
 fn check_schemas(
     pkg: &opf::Package,
@@ -1128,6 +1147,10 @@ fn check_xml_conformance(text: &str, path: &str, report: &mut Report) {
 /// RSC-016 (FATAL): the document is not well-formed, or not namespace-well-formed.
 ///
 /// A faithful *subset* of what epubcheck's XML parser (Xerces, namespace-aware)
+/// rejects fatally: a syntax error (mismatched end tag, stray `<`, malformed
+/// attribute), an element left unclosed at end of file, an unbound namespace
+/// prefix on an element or attribute, a duplicate attribute, content after the
+/// root element, and a reference to an entity nothing declares.
 fn check_xml_well_formedness(text: &str, path: &str, epub3: bool, report: &mut Report) {
     let mut reader = Reader::from_str(text);
     reader.config_mut().check_end_names = true;
@@ -1471,6 +1494,8 @@ fn resolve_prefix(prefix: &[u8], scopes: &[Vec<(Vec<u8>, Vec<u8>)>]) -> Option<V
 }
 
 /// What kind of thing an element `id` names — epubcheck's `ResourceRegistry` id
+/// types, which is what lets `RSC-014` judge whether a reference suits its
+/// target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IdKind {
     /// Anything not below — the overwhelming majority of elements.
@@ -1655,6 +1680,8 @@ fn collect_svg_element(
 }
 
 /// OPF package/manifest/spine structural rules that need no zip access beyond
+/// the parsed [`opf::Package`] (epubcheck OPF-030/031/033/034/040/048/050/074/
+/// 091/096/099).
 fn check_opf_structure(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -1903,6 +1930,7 @@ fn check_fallback_chain_and_spine(
 }
 
 /// A media type permitted directly in the spine (epubcheck `isBlessedItemType`):
+/// XHTML in either version, plus SVG (EPUB 3) or DTBook (EPUB 2).
 fn is_blessed_spine_type(media_type: &str, epub2: bool) -> bool {
     let mt = media_type.trim();
     mt.eq_ignore_ascii_case("application/xhtml+xml")
@@ -1986,6 +2014,9 @@ fn reaches_core_media_type(
 /// The RSC-010/011 verdict for a hyperlink whose target is the declared, present,
 /// non-CFI manifest item `target` — a direct port of epubcheck's `HYPERLINK` case
 /// in `ResourceReferencesChecker::checkReferenceType`:
+/// - **RSC-010** if the target is not a content document (blessed or deprecated-
+///   blessed) and its fallback chain reaches none either.
+/// - else **RSC-011** if the target is not a spine item.
 fn hyperlink_target_rule(
     target: &opf::ManifestItem,
     by_id: &HashMap<&str, &opf::ManifestItem>,
@@ -2030,6 +2061,8 @@ fn reaches_content_document(
 /// The EPUB 3 reserved vocabulary prefixes — declared implicitly, and a property
 /// token using one is never OPF-028. This is the **union** of every package
 /// property context's reserved set (meta / item / itemref / link / link-rel);
+/// epubcheck reserves a prefix per-context (e.g. `a11y` is reserved for `meta`
+/// and not for `item`).
 const RESERVED_PREFIXES: &[&str] = &[
     "a11y",
     "dcterms",
@@ -2055,6 +2088,9 @@ fn parse_declared_prefixes(decl: &str) -> HashSet<String> {
 }
 
 /// OPF-028: every prefix used in a package-document property token
+/// (`<meta property>`/`scheme`, `<item>`/`<itemref properties>`, `<link>`
+/// `rel`/`properties`) must be reserved or declared in the package `prefix`
+/// attribute.
 fn check_prefix_declarations(pkg: &opf::Package, opf_path: &str, report: &mut Report) {
     let declared = parse_declared_prefixes(pkg.prefix_decl.as_deref().unwrap_or(""));
     let mut reported: HashSet<String> = HashSet::new();
@@ -2084,6 +2120,7 @@ fn check_prefix_declarations(pkg: &opf::Package, opf_path: &str, report: &mut Re
 }
 
 /// RSC-020 for the URLs declared in the package document itself — manifest item
+/// `href`s, `<guide>` references, and package `<link>` `href`s.
 fn check_opf_url_validity(pkg: &opf::Package, opf_path: &str, report: &mut Report) {
     let hrefs = pkg
         .manifest
@@ -2129,7 +2166,7 @@ const MARC_RELATORS: &[&str] = &[
     "vac", "vdg", "voc", "wac", "wal", "wam", "wat", "wdc", "wde", "win", "wit", "wpr", "wst",
 ];
 
-/// **OPF-052** — a `<dc:creator opf:role>` must be a MARC relator code. Both
+/// **OPF-052** — a `<dc:creator opf:role>` must be a MARC relator code.
 fn check_creator_roles(pkg: &opf::Package, opf_path: &str, report: &mut Report) {
     for m in pkg.metadata.iter().filter(|m| m.name == "creator") {
         // `oth.` prefixes a role outside the MARC scheme, which the spec allows.
@@ -2218,6 +2255,8 @@ fn is_valid_uuid(s: &str) -> bool {
 }
 
 /// BCP-47 (RFC 5646) *well-formedness*, a faithful port of Java's
+/// `sun.util.locale.LanguageTag.parse` — the oracle epubcheck's OPF-092 uses via
+/// `new Locale.Builder().setLanguageTag(tag)`.
 fn language_tag_wellformed(tag: &str) -> Result<(), String> {
     if is_grandfathered_langtag(tag) {
         return Ok(());
@@ -2336,7 +2375,7 @@ fn is_grandfathered_langtag(tag: &str) -> bool {
     GRANDFATHERED.iter().any(|g| g.eq_ignore_ascii_case(tag))
 }
 
-/// EPUB 3 remote/data-URL manifest rules (epubcheck's `OPFChecker30`). **RSC-029**:
+/// EPUB 3 remote/data-URL manifest rules (epubcheck's `OPFChecker30`).
 fn check_remote_and_data_urls(pkg: &opf::Package, opf_path: &str, report: &mut Report) {
     let spine_ids: HashSet<&str> = pkg.spine.iter().map(|s| s.idref.as_str()).collect();
     for item in &pkg.manifest {
@@ -2366,6 +2405,7 @@ fn check_remote_and_data_urls(pkg: &opf::Package, opf_path: &str, report: &mut R
 }
 
 /// RSC-006: a remote reference from a content document is not allowed in EPUB 3
+/// unless the context permits it.
 fn check_remote_references(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -2426,6 +2466,7 @@ fn check_remote_references(
 /// One open element in the foreign-resource walk. Every non-void element pushes a
 /// frame, keeping the stack balanced whichever elements bear references, and
 /// carries its name, `hidden` flag, and accumulated palpable-content state;
+/// `role` distinguishes the elements whose *end* triggers a check.
 struct ForeignFrame {
     name: Vec<u8>,
     hidden: bool,
@@ -2433,7 +2474,7 @@ struct ForeignFrame {
     role: ForeignRole,
 }
 
-/// The reference-bearing role of a [`ForeignFrame`]. `Object` (`<object>`/
+/// The reference-bearing role of a [`ForeignFrame`].
 enum ForeignRole {
     Object {
         href: Option<String>,
@@ -2446,6 +2487,7 @@ enum ForeignRole {
 }
 
 /// epubcheck's `OPSHandler30.isPalpable`: whether an element counts as palpable
+/// (fallback) content.
 fn is_palpable_elem(name: &[u8], hidden: bool, own_palpable: bool) -> bool {
     if hidden {
         return false;
@@ -2459,6 +2501,9 @@ fn is_palpable_elem(name: &[u8], hidden: bool, own_palpable: bool) -> bool {
 }
 
 /// RSC-032 / MED-003 / MED-007: fallback rules for foreign (non-core-media-type)
+/// resources referenced from a content document — a port of
+/// `ResourceReferencesChecker.checkFallbacks` and `OPSHandler30`'s media/image
+/// handling.
 fn check_foreign_resources(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -2883,7 +2928,7 @@ fn check_opf_links(pkg: &opf::Package, opf_dir: &str, opf_path: &str, report: &m
                 continue;
             }
         }
-        // OPF-093 / OPF-094: a `<link>` without a media-type. A metadata link
+        // OPF-093 / OPF-094: a `<link>` without a media-type.
         if link.media_type.is_none() {
             let remote = is_remote_href(href);
             if !remote && link.in_metadata {
@@ -2948,6 +2993,7 @@ fn check_opf_links(pkg: &opf::Package, opf_dir: &str, opf_path: &str, report: &m
 }
 
 /// Validate a W3C-DTF (ISO-8601 profile) date, a faithful port of epubcheck's
+/// `DateParser` plus its four-digit-year guard.
 fn parse_w3c_date(s: &str) -> Result<(), String> {
     if s.is_empty() {
         return Err("zero-length string".into());
@@ -3114,7 +3160,7 @@ fn check_duplicate_zip_entries(zip_names: &[String], report: &mut Report) {
     }
 }
 
-/// OCF file-name constraints (EPUB OCF §4.2). PKG-009: a name must not contain
+/// OCF file-name constraints (EPUB OCF §4.2).
 fn check_ocf_filenames(zip_names: &[String], report: &mut Report) {
     const FORBIDDEN: &[char] = &['"', '*', ':', '<', '>', '?', '\\', '|'];
     for name in zip_names {
@@ -3286,6 +3332,10 @@ fn outermost_svg_has_viewbox(text: &str) -> bool {
 }
 
 /// The manifest ids of the spine items that are Fixed-Layout Documents, resolved
+/// exactly as epubcheck's `OPFHandler30::processItemrefProperties`: an itemref
+/// with `rendition:layout-pre-paginated` is fixed; one with
+/// `rendition:layout-reflowable` is reflowable; one with neither inherits the
+/// publication default (`<meta property="rendition:layout">pre-paginated`).
 fn fixed_layout_spine_ids(pkg: &opf::Package) -> HashSet<&str> {
     let global_fxl = pkg.rendition_layout.as_deref() == Some("pre-paginated");
     pkg.spine
@@ -3300,7 +3350,7 @@ fn fixed_layout_spine_ids(pkg: &opf::Package) -> HashSet<&str> {
 }
 
 /// DOCTYPE-declaration conformance, keyed on the resource's media type and the
-/// publication version (epubcheck `DeclarationHandler`):
+/// publication version (epubcheck `DeclarationHandler`).
 fn check_doctype_rules(
     text: &str,
     path: &str,
@@ -3344,6 +3394,7 @@ fn check_doctype_rules(
         }
     } else if epub2 {
         // EPUB 2 (OPS 2.0): the content DTD must be *exactly* the sanctioned one
+        // — XHTML 1.1 for XHTML content documents, NCX 2005-1 for the NCX.
         let expected: Option<(&str, &str)> = if is_xhtml(media_type) && dt.root == "html" {
             Some((
                 "-//W3C//DTD XHTML 1.1//EN",
@@ -3519,6 +3570,8 @@ fn is_content_document(media_type: &str, epub2: bool) -> bool {
 }
 
 /// NCX-001: when the publication carries both an NCX `dtb:uid` and an OPF
+/// unique-identifier value, the two must be equal (the NCX uid is trimmed
+/// before comparison, matching epubcheck's `NCXChecker`).
 fn check_ncx_identifier(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -3590,6 +3643,9 @@ fn ncx_dtb_uid(text: &str) -> Option<String> {
 
 fn check_mimetype_header(bytes: &[u8], report: &mut Report) {
     // Local file header layout: PK\x03\x04 (4) + version (2) + flags (2) +
+    // compression (2) + time/date (4) + crc (4) + comp size (4) + uncomp
+    // size (4) + name len (2) + extra len (2) = 30 bytes, then name, extra,
+    // data.
     const REQUIRED: &[u8] = b"application/epub+zip";
 
     if bytes.len() < 30 + 8 + REQUIRED.len() {
@@ -3640,8 +3696,13 @@ fn check_mimetype_header(bytes: &[u8], report: &mut Report) {
         ));
     }
     // Content must equal `application/epub+zip`. epubcheck reads the mimetype
+    // entry *decompressed*, through the zip, and compares the whole string — it
+    // does NOT flag the compression method (a Deflated mimetype with the right
+    // content is not an epubcheck error, and real books ship them).
     if compression == 0 {
         // A data descriptor (general-purpose bit 3) zeroes the local-header size
+        // fields — the real size lives in the trailing descriptor / central
+        // directory epubcheck reads.
         let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
         let has_data_descriptor = flags & 0x08 != 0;
         let content_start = 30 + name_len + extra_len;
@@ -3668,6 +3729,9 @@ fn check_mimetype_header(bytes: &[u8], report: &mut Report) {
 // =========================================================================
 
 /// The package document `META-INF/container.xml` points at, and how many
+/// `<rootfile>` elements declare the OPS media type — a publication with more
+/// than one is a *multiple-rendition* publication, which EPUB 2 does not allow
+/// (PKG-013) and EPUB 3 holds to extra rules.
 fn read_container_opf_path(
     zip: &mut ZipArchive<Cursor<&[u8]>>,
     report: &mut Report,
@@ -3975,6 +4039,8 @@ fn check_obfuscated_fonts(
 /// Every container-root-relative URI `encryption.xml` encrypts, whatever the
 /// algorithm. epubcheck can decrypt none of them (each of its `EncryptionFilter`
 /// implementations answers `canDecrypt() == false`, font obfuscation included);
+/// it reports RSC-004 and skips the resource's content checks entirely, leaving
+/// ciphertext unjudged by every content rule.
 fn encrypted_uris(text: &str) -> HashSet<String> {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
@@ -3996,6 +4062,7 @@ fn encrypted_uris(text: &str) -> HashSet<String> {
 }
 
 /// The container-root-relative URIs obfuscated with the IDPF Font Obfuscation
+/// algorithm (`http://www.idpf.org/2008/embedding`) in an `encryption.xml`.
 fn idpf_obfuscated_uris(text: &str) -> Vec<String> {
     const IDPF: &str = "http://www.idpf.org/2008/embedding";
     let mut reader = Reader::from_str(text);
@@ -4029,7 +4096,7 @@ fn idpf_obfuscated_uris(text: &str) -> Vec<String> {
 }
 
 /// Raster-image resource conformance (epubcheck's `BitmapChecker`), for the three
-/// checked bitmap types (`image/jpeg`, `image/gif`, `image/png`):
+/// checked bitmap types (`image/jpeg`, `image/gif`, `image/png`).
 fn check_image_headers(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -4226,7 +4293,7 @@ fn check_collections(pkg: &opf::Package, opf_dir: &str, opf_path: &str, report: 
     }
 }
 
-/// **NAV-003 / OPF-066** — pagination. When the content carries page-break
+/// **NAV-003 / OPF-066** — pagination.
 fn check_pagination(
     pkg: &opf::Package,
     opf_dir: &str,
@@ -4598,6 +4665,8 @@ fn check_refines_graph(pkg: &opf::Package, opf_path: &str, report: &mut Report) 
 }
 
 /// **OPF-012 / OPF-025 / OPF-026 / OPF-027** — every property-bearing
+/// attribute in the package document, judged against the vocabulary its
+/// context draws from.
 fn check_property_vocabularies(pkg: &opf::Package, opf_path: &str, report: &mut Report) {
     for attr in &pkg.property_attrs {
         let defects = match vocab::check(attr.context, &attr.value, attr.media_type.as_deref()) {
@@ -4803,6 +4872,7 @@ fn dir_of(path: &str) -> String {
 /// **CSS-001 / CSS-008** over the CSS written *inside* a content document —
 /// every `<style>` element's text (a stylesheet) and every `style=""`
 /// attribute (a declaration list). epubcheck runs the same checker over both;
+/// only its `Mode` differs.
 fn check_inline_css(text: &str, path: &str, epub3: bool, report: &mut Report) {
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(false);
@@ -4851,7 +4921,7 @@ fn check_inline_css(text: &str, path: &str, epub3: bool, report: &mut Report) {
     }
 }
 
-/// **CSS-003 / CSS-004** — a stylesheet must be UTF-8. UTF-16 is a warning
+/// **CSS-003 / CSS-004** — a stylesheet must be UTF-8.
 fn check_css_encoding(bytes: &[u8], css_path: &str, report: &mut Report) {
     let Some(charset) = css::declared_charset(bytes) else {
         return;
@@ -4973,6 +5043,13 @@ fn check_css_references(
             }
         }
         // A `url()`/`@import` target with an opaque scheme (`kindle:embed:…`, …)
+        // that no manifest item declares. epubcheck treats any non-`data`,
+        // non-same-origin URL as remote; its verdict then depends on the CSS
+        // context (a direct port of `ResourceReferencesChecker`):
+        //   * inside `@font-face` (a FONT reference, remote-exempt in EPUB 3) it
+        //     falls through to the undeclared check → **RSC-008**;
+        //   * anywhere else (image/other, or EPUB 2) a remote reference is not
+        //     allowed → **RSC-006**.
         let font_face_targets = css::font_face_url_tokens(&text);
         for tok in css::url_tokens(&text) {
             let Some(scheme) = url_scheme(&tok) else {
@@ -5003,6 +5080,7 @@ fn check_css_references(
 }
 
 /// True when `bytes` cannot be decoded to image dimensions — the signal behind
+/// PKG-021.
 fn image_fails_to_decode(bytes: &[u8]) -> bool {
     match image::ImageReader::new(Cursor::new(bytes)).with_guessed_format() {
         Ok(reader) => reader.into_dimensions().is_err(),
@@ -5094,12 +5172,15 @@ fn check_xhtml_hrefs_and_reachability(
     report: &mut Report,
 ) {
     // Collect every internal target referenced from any XHTML in the manifest:
+    // hyperlinks (`<a>`/`<area>`) plus resource references (`<img>`, `<link>`,
+    // SVG `<image>`/`<use>`, `<object>`, media elements, …).
     let mut hyperlink_targets: HashSet<String> = HashSet::new();
     // Element `id` set per content document, for fragment (RSC-012 / RSC-014)
     // resolution. Built across all docs first: a link may target a document not
     // yet visited.
     let mut doc_ids: HashMap<String, DocumentIds> = HashMap::new();
     // (source_path, raw_href, what the reference expects) for every reference
+    // carrying a `#fragment`.
     let mut fragment_refs: Vec<(String, String, RefUse)> = pkg
         .guide_hrefs
         .iter()
@@ -5203,6 +5284,9 @@ fn check_xhtml_hrefs_and_reachability(
                 ));
             }
             // RSC-026: a reference that is not a valid relative OCF URL leaks
+            // outside the container — either path-absolute ("/foo") / scheme-
+            // relative ("//host/foo"), or rising above the container root via too
+            // many `..`.
             if href.split('#').next().unwrap_or(&href).starts_with('/')
                 || href_leaks_container(&path, &href)
             {
@@ -5214,12 +5298,13 @@ fn check_xhtml_hrefs_and_reachability(
                 // The WHATWG parser clamps surplus `..` at the container root and
                 // the reference is then existence-checked like any other (a
                 // leaking href naming a missing file is RSC-026 *and* RSC-007)
+                // — [`resolve_href`] clamps the same way.
                 if href.split('#').next().unwrap_or(&href).starts_with('/') {
                     continue;
                 }
             }
             if let Some(resolved) = resolve_href(&path, &href) {
-                // RSC-033: a *relative* URL must not carry a query component. An
+                // RSC-033: a *relative* URL must not carry a query component.
                 if url_scheme(&href).is_none()
                     && href.split('#').next().unwrap_or(&href).contains('?')
                 {
@@ -5233,6 +5318,8 @@ fn check_xhtml_hrefs_and_reachability(
                 if kind == RefKind::Hyperlink {
                     hyperlink_targets.insert(resolved.clone());
                     // RSC-010/011: a hyperlink to a *declared, present* resource
+                    // must point at an EPUB content document (or a type with a
+                    // content-document fallback) that is a spine item.
                     let frag = href.split_once('#').map(|(_, f)| f).unwrap_or("");
                     if zip_paths.contains(&resolved)
                         && !frag.starts_with("epubcfi(")
@@ -5280,6 +5367,8 @@ fn check_xhtml_hrefs_and_reachability(
     }
 
     // The NCX (EPUB 2 nav) is not an XHTML content document; the loop above skips
+    // its `<content src="…#frag">` targets. epubcheck resolves those fragments,
+    // firing RSC-012 on the NCX exactly as it does on a nav.xhtml href.
     if let Some(ncx) = pkg
         .spine_toc
         .as_deref()
@@ -5309,6 +5398,9 @@ fn check_xhtml_hrefs_and_reachability(
                         ));
                     }
                     // RSC-010/011: an NCX `<content src>` is a HYPERLINK reference
+                    // (epubcheck's NCXHandler); a present, manifest-declared
+                    // target must be a content document that is a spine item — the
+                    // same verdict [`hyperlink_target_rule`] applies to an `<a href>`.
                     let frag = src.split_once('#').map(|(_, f)| f).unwrap_or("");
                     if zip_paths.contains(&target)
                         && !frag.starts_with("epubcfi(")
@@ -5337,6 +5429,9 @@ fn check_xhtml_hrefs_and_reachability(
     }
 
     // SVG content documents are indexed for their ids only: a fragment into one
+    // resolves like any other (epubcheck reports RSC-012 for an SVG target too),
+    // and the kind of element each id names is what RSC-014 judges a `<use>` or
+    // a hyperlink against.
     for item in &pkg.manifest {
         if !item.media_type.trim().eq_ignore_ascii_case("image/svg+xml") {
             continue;
@@ -5406,6 +5501,8 @@ fn check_parent_paths_in_opf(
             continue;
         }
         // RSC-026: a path-absolute manifest href ("/EPUB/x") or one that rises
+        // above the container root (too many `..`) is not a valid relative OCF
+        // URL — it leaks outside the container.
         if item.href.starts_with('/') || opf_href_leaks(opf_dir, &item.href) {
             report.push(Violation::new(
                 Rule::HrefEscapesOpfRoot,
@@ -5429,6 +5526,12 @@ enum RefKind {
 }
 
 /// Fine-grained reference type for the remote-resource rule (RSC-006), a reduced
+/// form of epubcheck's `Reference.Type` keeping only the distinctions RSC-006
+/// keys on: `LinkLike` (`<a>`/`<area>`/non-stylesheet `<link>` — always allowed
+/// remote), `Audio`/`Video` (allowed remote in EPUB 3 by element type), and
+/// `Other` (`<img>`, stylesheet `<link>`, `<object>`, `<iframe>`, `<script>`, … —
+/// not allowed remote unless the *declared* target is itself an audio/video/font
+/// media type).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RefType {
     LinkLike,
@@ -5438,6 +5541,9 @@ enum RefType {
 }
 
 /// Every reference in `content` paired with its [`RefType`], tracking the nearest
+/// `<audio>`/`<video>`/`<picture>` ancestor to type a `<source>` by its
+/// parent (audio source → `Audio`, video source → `Video`, picture source →
+/// `Other`/image).
 fn typed_content_refs(content: &str) -> Vec<(RefType, String)> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
@@ -5525,6 +5631,10 @@ fn classify_element_refs(
 
 /// Every internal reference in the document, paired with its kind. Covers the
 /// reference-bearing element/attribute pairs epubcheck resolves (RSC-007):
+/// hyperlinks `<a|area href>`; resources `<link href>`, `<img src>`, SVG
+/// `<image|use href>` (incl. `xlink:href`, via attribute local-name),
+/// `<object data>`, `<embed|iframe|source|audio|video|track|script src>`, and
+/// `<video poster>`.
 fn collect_references(content: &str) -> Vec<(RefKind, String)> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
@@ -5595,6 +5705,8 @@ struct DocumentIds {
 }
 
 /// Every `id` attribute value in the document, with the kind of element it names
+/// — the fragment-target namespace, plus what `RSC-014` needs to judge whether a
+/// reference suits its target.
 fn collect_element_ids(content: &str) -> HashMap<String, IdKind> {
     let mut reader = Reader::from_str(content);
     reader.config_mut().trim_text(false);
@@ -5800,6 +5912,8 @@ fn pi_pseudo_attribute(data: &str, name: &str) -> Option<String> {
 }
 
 /// The `<meta name="viewport">` microsyntax, a faithful port of epubcheck's
+/// `org.w3c.epubcheck.util.microsyntax.ViewportMeta`: a `name=value` list
+/// separated by `,`/`;`/whitespace.
 fn parse_viewport_meta(s: &str) -> Result<Vec<(String, String)>, ()> {
     #[derive(PartialEq)]
     enum State {
@@ -5923,6 +6037,8 @@ fn viewport_value_is_valid(property: &str, value: &str) -> bool {
 
 /// The fixed-layout viewport rules over one content document's first viewport
 /// meta (epubcheck `OPSHandler30::processMeta`): a syntax error is **HTM-047**;
+/// a parsed viewport must carry `width` and `height` (**HTM-056**), each declared
+/// once (**HTM-059**) and valid (**HTM-057**).
 fn check_viewport_meta(content: &str, path: &str, report: &mut Report) {
     let Ok(props) = parse_viewport_meta(content) else {
         report.push(Violation::new(
@@ -6053,6 +6169,9 @@ fn collect_ncx_content_srcs(content: &str) -> Vec<String> {
 }
 
 /// **RSC-012** — every `#fragment` must name an element `id` in its target
+/// document — and the cross-document half of **RSC-014**: a hyperlink may not
+/// land on an SVG paint server, clip path or symbol, which exist only to be
+/// referenced by paint, `clip-path` or `<use>`.
 fn check_fragments(
     doc_ids: &HashMap<String, DocumentIds>,
     fragment_refs: &[(String, String, RefUse)],
@@ -6113,6 +6232,7 @@ fn opf_href_leaks(opf_dir: &str, href: &str) -> bool {
 }
 
 /// Resolve an OCF `href` (a URL) against the OPF directory into a zip-relative
+/// container path, returning `(path, leaked)`.
 fn resolve_container(opf_dir: &str, href: &str) -> (String, bool) {
     let (mut parts, rest): (Vec<String>, &str) = if let Some(rooted) = href.strip_prefix('/') {
         (Vec::new(), rooted)
@@ -6173,6 +6293,7 @@ fn hex_digit(b: u8) -> Option<u8> {
 /// Normalize an OCF path to Unicode NFC. A filename may be stored decomposed (NFD,
 /// e.g. macOS-authored content: `u`+combining-diaeresis) yet referenced composed
 /// (NFC: precomposed `ü`) or vice versa. epubcheck compares OCF paths in NFC;
+/// bokai normalizes every container path to NFC before matching.
 fn nfc(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     if s.is_ascii() {
@@ -6182,6 +6303,9 @@ fn nfc(s: &str) -> String {
 }
 
 /// The in-scope base URL of a document, tracked exactly as epubcheck's
+/// `BaseURLHandler` tracks it: a single value, updated in document order by an
+/// HTML `<base href>` element or by any element's `xml:base` attribute, and
+/// *never restored* when that element ends.
 #[derive(Default)]
 struct BaseUrl(Option<String>);
 
@@ -6239,6 +6363,8 @@ fn split_url_authority(url: &str) -> (&str, &str) {
 }
 
 /// Resolve a reference against a base URL (RFC 3986 §5.2, minus dot-segment
+/// removal — the container resolvers collapse `.`/`..` downstream, and a remote
+/// result is never turned into a path).
 fn resolve_against_base(base: &str, href: &str) -> String {
     let href = href.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C'));
     if href.is_empty() {
@@ -6277,7 +6403,7 @@ fn resolve_against_base(base: &str, href: &str) -> String {
     format!("{origin}{merged}")
 }
 
-/// Resolve `href` against the directory of `source_path`. Returns `None`
+/// Resolve `href` against the directory of `source_path`.
 fn resolve_href(source_path: &str, href: &str) -> Option<String> {
     // Leading/trailing ASCII whitespace is stripped from a URL before parsing
     // (WHATWG URL); a whitespace-only href (`href=" "`) is an empty same-document
@@ -6317,6 +6443,8 @@ fn resolve_href(source_path: &str, href: &str) -> Option<String> {
 }
 
 /// True when resolving `href` against `source_path`'s directory rises above
+/// the container root — more leading `..` than the source file's depth — which is
+/// RSC-026 (leaks outside the container).
 fn href_leaks_container(source_path: &str, href: &str) -> bool {
     let no_frag = href.split('#').next().unwrap_or(href);
     let path = no_frag.split('?').next().unwrap_or(no_frag);
@@ -6363,7 +6491,7 @@ fn read_bytes(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> io::Result<Vec
     Ok(b)
 }
 
-/// The archive index of the entry whose OCF (UTF-8) path is `name`. The zip crate
+/// The archive index of the entry whose OCF (UTF-8) path is `name`.
 fn resolve_entry_index(zip: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<usize> {
     if let Some(i) = zip.index_for_name(name) {
         return Some(i);
@@ -6470,6 +6598,9 @@ mod tests {
     #[test]
     fn bokai_never_rates_a_rule_below_epubcheck() {
         // The parity invariant: for a rule keyed to an epubcheck id, bokai's
+        // severity is at least epubcheck's; an epubcheck ERROR is never
+        // downgraded (bokai may be stricter, e.g. OPF-003 USAGE surfaced as
+        // Warning).
         for &rule in Rule::ALL {
             let Some(known) = messages::lookup(rule.message_id()) else {
                 continue; // bokai-native rule
@@ -6618,6 +6749,10 @@ mod tests {
     fn mimetype_content_check_matches_epubcheck() {
         // epubcheck's PKG-007 is content-only, read through the zip (decompressed,
         // central-directory size): (1) a correct STORED mimetype is clean;
+        // (2) a correct mimetype STORED with a data descriptor (GP bit 3 → zeroed
+        // local-header size) is clean, never a false PKG-007; (3) a Deflated
+        // mimetype is left alone (compression is not an epubcheck error); (4) a
+        // STORED mimetype with wrong content fires.
         fn hdr(flags: u16, comp: u16, uncomp: u32, data: &[u8]) -> Vec<u8> {
             let name = b"mimetype";
             let mut v = Vec::new();
@@ -9441,6 +9576,8 @@ mod tests {
         #[test]
         fn scheme_url_with_query_is_not_rsc033() {
             // A scheme'd URL (`kindle:embed:…?mime=…`, common in Kindle-origin
+            // EPUBs) is no relative reference — its '?' is part of an opaque
+            // path, not a query — and must not trip RSC-033.
             let bytes = sample_aozora_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |x| {
                 x.replace(
@@ -9630,7 +9767,7 @@ mod tests {
 
         #[test]
         fn detects_href_escaping_opf_root() {
-            // RSC-026 is a *container-root* escape, not an OPF-dir escape. From
+            // RSC-026 is a *container-root* escape, not an OPF-dir escape.
             let bytes = sample_aozora_epub();
             let mutated = rewrite_zip_entry(&bytes, "OEBPS/text/title.xhtml", |xhtml| {
                 xhtml.replace(

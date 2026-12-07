@@ -55,6 +55,7 @@ fn sp4(data: &mut [i32], stride: usize, x: usize, y: usize, list: &[(i32, i32); 
 }
 
 /// Sample-domain overlap PRE-filter over one component's padded plane
+/// (overlap modes 1 and 2).
 pub(super) fn sample_pre_filter(
     data: &mut [i32],
     stride: usize,
@@ -354,6 +355,7 @@ fn cf2(g: &mut dyn DcGrid, cells: [(usize, usize, usize); 2]) {
 }
 
 /// Block-DC-domain overlap PRE-filter for one 4:2:0 / 4:2:2 chroma component
+/// (overlap mode 2 only).
 pub(super) fn dc_pre_filter_chroma(
     g: &mut dyn DcGrid,
     is420: bool,

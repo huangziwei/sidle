@@ -16,7 +16,7 @@ use std::path::Path;
 /// Which merge implementation to use.
 #[derive(Debug, Clone, Copy, Default)]
 pub enum MergeMode {
-    /// Byte-passthrough merge. Entity bodies are copied verbatim from source
+    /// Byte-passthrough merge.
     #[default]
     Fast,
     /// Faithful port of calibre's `convert_to_single_kfx` pipeline. Slower,
@@ -38,7 +38,7 @@ pub fn merge_kfx_zip_bytes(data: &[u8]) -> io::Result<Vec<u8>> {
     mechanical::merge_kfx_zip_reader(io::Cursor::new(data))
 }
 
-/// Merge using the specified mode. Each mode is terminal: [`MergeMode::Fast`]
+/// Merge using the specified mode.
 pub fn merge_kfx_zip_with_mode(path: &Path, mode: MergeMode) -> io::Result<Vec<u8>> {
     match mode {
         MergeMode::Mechanical => mechanical::merge_kfx_zip(path),

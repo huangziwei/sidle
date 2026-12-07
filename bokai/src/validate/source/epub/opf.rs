@@ -17,6 +17,8 @@ pub struct Package {
     /// The `id` of every `<dc:identifier>` in the metadata.
     pub identifier_ids: Vec<String>,
     /// The trimmed text of the `<dc:identifier>` whose `id` matches
+    /// [`Self::unique_identifier`] — the publication's unique identifier
+    /// *value* (what NCX-001 compares the NCX `dtb:uid` against).
     pub unique_identifier_value: Option<String>,
     /// Every Dublin Core metadata element (`<dc:*>`) under `<metadata>`, in document
     /// order. Drives the metadata-value checks.
@@ -24,12 +26,21 @@ pub struct Package {
     /// The `<spine toc>` attribute (a manifest id for the NCX), if present.
     pub spine_toc: Option<String>,
     /// The package element's `prefix` attribute (EPUB 3 vocabulary prefix
+    /// declarations), raw.
     pub prefix_decl: Option<String>,
     /// The value of the publication-level (non-`refines`) `<meta
+    /// property="rendition:layout">`, if declared — `"pre-paginated"` means the
+    /// publication default is fixed-layout.
     pub rendition_layout: Option<String>,
     /// Every property token used by any package-document property attribute
+    /// (`<meta property>`/`scheme`, `<item properties>`, `<itemref properties>`,
+    /// `<link rel>`/`properties`), in document order.
     pub property_tokens: Vec<String>,
     /// The `property` of every publication-level `<meta>` — one directly under
+    /// `<metadata>` with no `refines`, which is what states a fact about the
+    /// publication rather than refining another element. epubcheck keys its
+    /// publication-wide features (the media-overlay styling classes among them)
+    /// on exactly this set.
     pub publication_properties: HashSet<String>,
     /// Every property-bearing attribute in the package document, with the context
     /// that decides its vocabulary. Drives OPF-012/025/026/027.
@@ -46,7 +57,7 @@ pub struct Package {
     /// Every `<link>` element in the package document (EPUB 3 metadata/collection
     /// links). Drives the OPF link rules (OPF-089/093/094/095/098/067, RSC-029).
     pub links: Vec<OpfLink>,
-    /// Every `<collection>` in the package document, flattened. A collection
+    /// Every `<collection>` in the package document, flattened.
     pub collections: Vec<Collection>,
     pub manifest: Vec<ManifestItem>,
     pub spine: Vec<SpineItem>,
@@ -146,6 +157,7 @@ pub struct ManifestItem {
 pub struct SpineItem {
     pub idref: String,
     /// `Some(true)` if `linear="yes"`, `Some(false)` if `linear="no"`, `None`
+    /// if attribute is absent.
     pub linear: Option<bool>,
     /// Space-separated tokens from `properties=`. Empty if absent. Carries the
     /// per-spine-item `rendition:layout-*` override (fixed-layout resolution for
@@ -215,6 +227,7 @@ pub fn parse(content: &str) -> io::Result<Package> {
                     });
                 }
                 // A metadata expression that refines another and can itself be
+                // refined is an edge in the refines graph (OPF-065).
                 if in_metadata
                     && let (Some(id), Some(refines)) = (attr(&e, b"id"), attr(&e, b"refines"))
                 {
@@ -243,6 +256,8 @@ pub fn parse(content: &str) -> io::Result<Package> {
                         hrefs: Vec::new(),
                     }),
                     // Capture `<meta>` property/scheme tokens for the undeclared-
+                    // prefix check (OPF-028), and open the expression so its text
+                    // accumulates until `End`.
                     b"meta" if in_metadata => {
                         for (key, context) in [
                             (b"property".as_slice(), super::vocab::Context::Meta),

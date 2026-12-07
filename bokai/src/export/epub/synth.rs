@@ -209,6 +209,9 @@ fn walk_node<R: StyleResolver>(id: NodeId, ctx: &mut SynthesisContext<'_, R>) {
     let mut attrs = String::new();
 
     // Class/style attributes: with source-style resolution, the node's
+    // source class name and inline declarations decide (named class first,
+    // then a promoted inline class; unpromoted declarations stay a `style`
+    // attribute — the same shape calibre finalizes).
     if let Some(src) = ctx.source_styles {
         let mut classes: Vec<&str> = Vec::new();
         let mut style_attr: Option<&str> = None;
@@ -764,8 +767,6 @@ impl CssArtifact {
 }
 
 /// Generate CSS from a StylePool for the given used styles.
-///
-/// This function:
 pub fn generate_css(pool: &StylePool, used_styles: &[StyleId]) -> CssArtifact {
     let mut stylesheet = String::new();
     let mut class_map = HashMap::new();

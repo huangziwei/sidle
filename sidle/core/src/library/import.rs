@@ -331,7 +331,9 @@ fn stage(
         _ => {
             let book = bokai::Book::from_bytes(&canonical_bytes, canonical.bokai_format())
                 .with_context(|| format!("read metadata from {label}"))?;
-            derived_key = bokai::formats::kfx::metadata::resolve_export_asin(book.metadata());
+            derived_key = Some(book.metadata())
+                .filter(|m| !m.identifier.is_empty())
+                .map(bokai::formats::kfx::metadata::resolve_export_asin);
             extract_meta(book.metadata(), stem.as_deref())
         }
     };
@@ -858,7 +860,9 @@ fn convert_azw3(src: &Path, on_progress: &dyn Fn(&str, usize, usize, &str)) -> R
     let mut kfx_buf = Cursor::new(Vec::<u8>::new());
     book.export_with_progress(bokai::Format::Kfx, &mut kfx_buf, &leg("kfx/", on_progress))
         .context("azw3 -> kfx export")?;
-    let asin = bokai::formats::kfx::metadata::resolve_export_asin(book.metadata());
+    let asin = Some(bokai::formats::kfx::metadata::resolve_export_asin(
+        book.metadata(),
+    ));
     Ok(Azw3Derived {
         epub: epub_bytes,
         kfx: DirectKfx {

@@ -25,7 +25,7 @@ pub fn normalize(raw: &str) -> String {
     primary
 }
 
-/// Fold a primary subtag to its ISO 639-1 two-letter form. Two-letter codes pass
+/// Fold a primary subtag to its ISO 639-1 two-letter form.
 fn to_iso639_1(code: &str) -> String {
     if code.len() == 2 {
         return code.to_string();

@@ -146,6 +146,7 @@ fn naive_local_iso(t: SystemTime) -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0) as i64;
     // SAFETY: `localtime_r` writes into our own `tm` and is the reentrant form
+    // (no shared static).
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(std::ptr::from_ref(&secs).cast(), &mut tm) };
     format!(

@@ -79,6 +79,7 @@ impl<'a> PositionFragments<'a> {
     }
 
     /// The pid axis of §10 with no Locations on it yet: where each element
+    /// begins, and the mid-element anchors the position fragments state.
     pub fn pid_axis(&self) -> PositionMap {
         self.axis().into_map(Vec::new(), None)
     }
@@ -94,7 +95,7 @@ impl<'a> PositionFragments<'a> {
 
     /// The axis the `{eid, pid}` shape of `position_id_map` ($265) states,
     /// with the pid its closing `{eid: 0}` entry carries — the axis end, and
-    /// no element of the book (§10.1). An entry carrying an `offset` ($143)
+    /// no element of the book (§10.1).
     fn pair_axis(&self) -> (Axis, Option<i64>) {
         let mut axis = Axis::default();
         let mut terminator = None;
@@ -359,7 +360,7 @@ struct Walk {
     terminator_pid: Option<i64>,
 }
 
-/// Replay one `section_position_id_map` ($609) delta walk (§10.2). Each entry
+/// Replay one `section_position_id_map` ($609) delta walk (§10.2).
 fn replay(frag: &IonValue) -> Walk {
     let mut walk = Walk {
         section: None,
@@ -443,6 +444,7 @@ mod tests {
     use crate::formats::kfx::loader;
 
     /// §10.2. A `[advance, eid, offset]` entry re-enters an element the walk
+    /// has placed.
     #[test]
     fn a_walk_re_enters_an_element_at_a_character_offset() {
         let section = 800u64;

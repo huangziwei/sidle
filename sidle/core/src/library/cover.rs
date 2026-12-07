@@ -115,6 +115,7 @@ pub fn install(
     }
 
     // And into the KFX — that's the copy pushed to the Kindle, and its embedded
+    // cover drives the home tile / sleep-screen art.
     if let Some(kfx) = book.kfx_path.as_deref()
         && let Some(new_sha) = swap_or_insert_kfx_cover(book, kfx, bytes, tag)
     {
@@ -127,6 +128,7 @@ pub fn install(
 }
 
 /// Embed `bytes` as the KFX cover, returning the new sha256 (for `kfx_sha256`)
+/// or `None` on failure.
 pub fn swap_or_insert_kfx_cover(
     book: &BookRow,
     kfx: &str,

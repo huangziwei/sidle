@@ -10,6 +10,7 @@ use crate::formats::kfx::symbols::KfxSymbol;
 use crate::model::{LandmarkType, TocEntry};
 
 /// Resolve one `book_navigation.nav_containers` entry to its `nav_container`
+/// ($391) struct.
 pub fn resolve_nav_container(book: &BookData, container: &IonValue) -> Option<IonValue> {
     let inner = container.unwrap_annotated();
     if inner.as_struct().is_some() {

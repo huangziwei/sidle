@@ -25,6 +25,7 @@ const ABS_DELTA: [i32; 7] = [1, 0, -1, -1, -1, -1, -1]; // ABS_LEVEL_INDEX_DELTA
 #[inline]
 pub fn rgb_to_yuv444(r: i32, g: i32, b: i32) -> (i32, i32, i32) {
     // Invert, in reverse order, the decoder's lifting
+    //   t = -U;  G = Y − ⌊t/2⌋;  R = t + G − ⌈V/2⌉;  B = V + R
     let v = b - r; // from B = V + R
     let temp_t = r - g + ceil_div2(v); // from R = t + G − ⌈V/2⌉
     let u = -temp_t; // t = −U
@@ -566,6 +567,9 @@ impl ColorPlane {
     }
 
     /// Start a tile at `(first_mbx, first_mby)`, `tile_w` MBs wide: fresh
+    /// entropy state, exactly the constructor's init — the encoder mirror of
+    /// the decoder's `initialize_context` (which re-inits every band's
+    /// models/VLC tables/scans/CBP counters at each tile's first MB).
     pub(super) fn begin_tile(&mut self, first_mbx: usize, first_mby: usize, tile_w: usize) {
         self.tile_origin = (first_mbx, first_mby);
         self.tile_w = tile_w;
@@ -618,6 +622,9 @@ impl ColorPlane {
         let (is_left, is_top) = (mbxt == 0, mbyt == 0);
 
         // Per-MB QP-set indices (DQUANT) — the decoder reads them before any
+        // band payload (`lp_tile_mb_qp`/`hp_tile_mb_qp`): in spatial order
+        // they land right here before DC; in frequency order each lands in
+        // its band's packet just before this MB's payload.
         if self.bands != DCONLY && self.num_lp_qps > 1 {
             codestream::write_qp_index(sink.lp(), self.lp_idx_at(mbx, mby), self.num_lp_qps);
         }
@@ -896,6 +903,9 @@ impl ColorPlane {
                 }
             }
             // n = 1: ONE joint U/V block with the FIXED interleaved order
+            // (Table 53; decoder.rs:1084-1103): coded position k carries
+            // component (k&1)+1, coefficient REMAP_ARR[(k>>1)+offset] in our
+            // transposed storage.
             const REMAP_ARR: [usize; 7] = [4, 1, 2, 3, 5, 6, 7];
             let (offset, count, i_location) = if self.fmt == INT_YUV420 {
                 (1usize, 6usize, 10usize)
@@ -1094,6 +1104,8 @@ pub fn encode_color_options(
 }
 
 /// Depth-general 3-plane color driver: `r`/`g`/`b` already forward-converted
+/// to the pre-bias domain ([`super::convert`]), `depth` carried into the
+/// image + plane headers, `guid` into the container.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn encode_color_prebias(
     r: &[i32],
@@ -1756,6 +1768,8 @@ fn encode_color_hp_mb(
         }
         // Within-MB HP prediction (Table 136). Luma/444 blocks use the
         // permuted 16-block layout (TOP: blk−1 within columns; LEFT: blk−4);
+        // 42x chroma blocks are raster-indexed 2-wide, so TOP predicts from
+        // blk−2 and LEFT from blk−1 (the decoder's blkId lists/strides).
         if mode == PREDICT_FROM_TOP {
             if !chroma_42x {
                 for &blk in &[1usize, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15] {
@@ -1957,6 +1971,9 @@ mod tests {
     }
 
     /// `DF_ODD` filter arithmetic + boundary reflection, pinned against
+    /// hand-computed values (filter = [1,4,6,4,1]/16 round-half-up on the
+    /// even-centered window; left edge reflects src[-k]→src[k], right edge
+    /// src[m+k]→src[m-k] — `strenc.c` `downsampleUV` boundary behavior).
     #[test]
     fn downsample_filter_and_boundaries() {
         // Constant plane → constant (taps sum to 16).
@@ -1994,6 +2011,7 @@ mod tests {
     }
 
     /// The gate: the decoder's real `yuv444_to_rgb` must invert our forward
+    /// exactly, for every RGB triple.
     #[test]
     fn forward_inverts_decoder_exactly() {
         // Exhaustive over a centered cube that covers BD8's pre-bias range
@@ -2093,6 +2111,10 @@ mod tests {
     }
 
     /// 4b Stage B gate (in-crate half): zero-HP **luma** detail over CONSTANT
+    /// chroma at 420/422 **NOHIGHPASS** is end-to-end exact — the luma LP path
+    /// runs fully inside the 42x MB structure (cbplp_yuv1_42x, the
+    /// iFullPlanes=2 raw width, refinement order), while constant chroma
+    /// survives decimation/upsampling exactly.
     #[test]
     fn roundtrip_zero_hp_luma_42x_nohighpass() {
         let mut r = Lcg2(0x42b5_7a6e_0042_b57a);
@@ -2353,6 +2375,9 @@ mod tests {
     }
 
     /// 4b Stage B structural check: arbitrary content at 420/422 NOHIGHPASS
+    /// (lossless + lossy QPs) yields streams our decoder parses to the right
+    /// shape — a desync in the joint-chroma LP coding shows up here as a
+    /// decode error.
     #[test]
     fn subsampled_nohighpass_streams_decode() {
         let mut r = Lcg(0x4242_0042_4242_0042);

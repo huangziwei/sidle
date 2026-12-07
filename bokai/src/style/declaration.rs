@@ -365,7 +365,7 @@ impl Declaration {
             }
             "text-emphasis-style" | "-webkit-text-emphasis-style"
             | "-epub-text-emphasis-style"
-            // The `text-emphasis` shorthand sets style (+ optional color). Aozora
+            // The `text-emphasis` shorthand sets style (+ optional color).
             | "text-emphasis" | "-webkit-text-emphasis" | "-epub-text-emphasis" => {
                 parse_text_emphasis_style(input).map(Self::TextEmphasisStyle)
             }

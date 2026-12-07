@@ -36,7 +36,7 @@ pub struct Report {
 }
 
 impl Report {
-    /// Clean iff the EPUB matches the KFX's fixed-layout shape. A reflowable
+    /// Clean iff the EPUB matches the KFX's fixed-layout shape.
     pub fn is_clean(&self) -> bool {
         if !self.kfx_fixed_layout {
             return true;

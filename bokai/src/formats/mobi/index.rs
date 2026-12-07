@@ -1,6 +1,6 @@
-//! KF8 Index parsing (INDX, TAGX, CNCX)
-//!
-//! KF8 files use several index tables:
+//! KF8 index tables (INDX, TAGX, CNCX), parsed and built: the skeleton index
+//! of HTML parts, the div index of chunks spliced into them, the NCX index of
+//! the table of contents, and the guide index.
 
 use std::collections::HashMap;
 
@@ -380,6 +380,8 @@ pub struct DivElement {
     pub start_pos: u32,
     pub length: u32,
     /// Absolute byte offset of this chunk's content in the **reassembled**
+    /// flow-0 (all files materialized — chunks spliced into their skeletons —
+    /// and concatenated).
     pub reassembled_pos: u32,
 }
 
@@ -495,7 +497,7 @@ pub fn parse_div_index(entries: &[IndexEntry], cncx: &Cncx) -> Vec<DivElement> {
             sequence_number,
             start_pos,
             length,
-            reassembled_pos: u32::MAX, // filled by the importer's lazy reassembly
+            reassembled_pos: u32::MAX, // set by reassembly
         });
     }
 
@@ -596,9 +598,7 @@ pub fn parse_ncx_index(entries: &[IndexEntry], cncx: &Cncx) -> Vec<NcxEntry> {
     ncx_entries
 }
 
-/// Pad a byte vector to the next 4-byte boundary with zeros. Matches calibre's
-/// `align_block` helper, used inside INDX records for the TAGX, geometry, and
-/// IDXT sub-blocks.
+/// Pad `block` with zeros to the next 4-byte boundary.
 fn align_to_4(mut block: Vec<u8>) -> Vec<u8> {
     while !block.len().is_multiple_of(4) {
         block.push(0);
@@ -671,6 +671,8 @@ impl IndxBuilder {
         }
 
         // PDB records are capped at 64 KB, and a data record is
+        // `192-byte header + entry data + IDXT` where the IDXT holds one u16
+        // per entry plus an end-of-data u16, 4-byte aligned.
         const MAX_RECORD: usize = 0x10000;
         let idxt_size = |entry_count: usize| -> usize {
             // 'IDXT' + one offset per entry + end-of-data offset, padded.
@@ -685,8 +687,7 @@ impl IndxBuilder {
         for (i, (name, tag_data)) in self.entries.iter().enumerate() {
             let size = 1 + name.len() + tag_data.len();
             if 192 + size + idxt_size(1) > MAX_RECORD {
-                // One entry that cannot fit in any record on its own; nothing
-                // to split. Refuse rather than truncate offsets.
+                // An entry too large for any record on its own is an error.
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "single INDX entry exceeds the 64 KB record limit",
@@ -772,7 +773,7 @@ impl IndxBuilder {
             192 + tagx_aligned.len() + geometry_aligned.len() + idxt_inner_aligned.len(),
         );
 
-        // === INDX header (192 bytes) — see calibre IndexHeader DEFINITION ===
+        // === INDX header (192 bytes) ===
         record.extend_from_slice(b"INDX"); // 0..4
         record.extend_from_slice(&192u32.to_be_bytes()); // 4..8 header_length
         record.extend_from_slice(&[0u8; 8]); // 8..16 unknown1 (zeros) — also identifies this as a header record
@@ -824,8 +825,7 @@ impl IndxBuilder {
 }
 
 /// Serialize a run of entries into one data record's entry-data block plus
-/// its IDXT offsets. `IndxBuilder::build` guarantees the run fits, so the
-/// `as u16` casts cannot truncate.
+/// its IDXT offsets. `IndxBuilder::build` sizes each run to fit u16 offsets.
 fn build_entries(entries: &[(String, Vec<u8>)]) -> io::Result<(Vec<u8>, Vec<u16>)> {
     let mut data = Vec::new();
     let mut offsets = Vec::new();
@@ -860,8 +860,7 @@ fn build_idxt(offsets: &[u16], entry_data_len: usize) -> Vec<u8> {
         idxt.extend_from_slice(&offset.to_be_bytes());
     }
 
-    // Add end-of-data offset. Cannot truncate: `IndxBuilder::build` splits
-    // records so 192 + entry_data_len never exceeds u16::MAX.
+    // End-of-data offset: 192 + entry_data_len, within u16 per `IndxBuilder::build`.
     let end_offset = (192 + entry_data_len) as u16;
     idxt.extend_from_slice(&end_offset.to_be_bytes());
 
@@ -873,9 +872,8 @@ fn build_idxt(offsets: &[u16], entry_data_len: usize) -> Vec<u8> {
     idxt
 }
 
-/// Assemble one INDX data record: calibre's data-record layout differs from
-/// the header layout — 8 bytes of 0xFF at offset 28 and zeros from 36..192.
-/// See calibre/mobi/writer8/index.py:Index.__call__.
+/// Assemble one INDX data record: 0xFF over bytes 28..36 and zeros over
+/// 36..192 of its header.
 fn build_data_record(entry_count: usize, entry_data: &[u8], idxt: &[u8]) -> Vec<u8> {
     let idxt_offset = 192 + entry_data.len();
 
@@ -887,7 +885,7 @@ fn build_data_record(entry_count: usize, entry_data: &[u8], idxt: &[u8]) -> Vec<
     record.extend_from_slice(&0u32.to_be_bytes()); // 16..20 unknown
     record.extend_from_slice(&(idxt_offset as u32).to_be_bytes()); // 20..24 idxt_offset
     record.extend_from_slice(&(entry_count as u32).to_be_bytes()); // 24..28 entries in this record
-    record.extend_from_slice(&[0xFFu8; 8]); // 28..36 calibre writes 8 bytes of 0xFF
+    record.extend_from_slice(&[0xFFu8; 8]); // 28..36 0xFF
     record.extend_from_slice(&[0u8; 156]); // 36..192 zeros
 
     record.extend_from_slice(entry_data);
@@ -926,10 +924,11 @@ pub fn build_skel_indx(skeletons: &[super::skeleton::SkelEntry]) -> io::Result<V
     let mut builder = IndxBuilder::new(tagx, 1);
 
     for skel in skeletons {
-        // Control byte calculation per Calibre:
+        // Control byte: chunk_count, 2 values at vpe=1, mask 3 → 2; geometry,
+        // 4 values at vpe=2, mask 12 → 8; 2 | 8 = 0x0A.
         let mut tag_data = vec![0x0A];
 
-        // Chunk count (repeated twice per Calibre implementation)
+        // Chunk count, written twice
         tag_data.extend(encint(skel.chunk_count as u32));
         tag_data.extend(encint(skel.chunk_count as u32));
 
@@ -992,7 +991,8 @@ fn build_cncx_with_offsets(selectors: &[String]) -> io::Result<(Vec<Vec<u8>>, Ve
         let len_prefix = encint(bytes.len() as u32);
         let raw_len = len_prefix.len() + bytes.len();
 
-        // A single label that can never fit in one record cannot be split
+        // A label too large for one record is an error: its length prefix and
+        // payload share a record.
         if raw_len > CNCX_RECORD_LIMIT {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -1001,8 +1001,7 @@ fn build_cncx_with_offsets(selectors: &[String]) -> io::Result<(Vec<Vec<u8>>, Ve
         }
 
         if current.len() + raw_len > CNCX_RECORD_LIMIT {
-            // CNCX records must be 4-byte aligned. Calibre's `CNCX` class
-            // aligns every flushed record (mobi/utils.py `align_block`);
+            // Each flushed CNCX record is padded to a 4-byte boundary.
             records.push(align_to_4(std::mem::take(&mut current)));
         }
 
@@ -1025,18 +1024,9 @@ fn build_cncx_with_offsets(selectors: &[String]) -> io::Result<(Vec<Vec<u8>>, Ve
     Ok((records, offsets))
 }
 
-/// Build CNCX record(s) from chunk selectors. Large label sets are split
-pub fn build_cncx(selectors: &[String]) -> io::Result<Vec<Vec<u8>>> {
-    build_cncx_with_offsets(selectors).map(|(records, _)| records)
-}
-
-/// Build chunk/fragment index records. `num_cncx` is the number of CNCX
-/// records that will follow the index's data records (i.e.
-pub fn build_chunk_indx(
-    chunks: &[super::skeleton::ChunkEntry],
-    cncx_offsets: &[u32],
-    num_cncx: u32,
-) -> io::Result<Vec<Vec<u8>>> {
+/// Build the chunk/fragment index records, with the CNCX record(s) holding
+/// each chunk's selector.
+pub fn build_chunk_indx(chunks: &[super::skeleton::ChunkEntry]) -> io::Result<IndxAndCncxRecords> {
     let tagx = vec![
         CHUNK_TAG_CNCX,
         CHUNK_TAG_FILE_NUM,
@@ -1045,7 +1035,10 @@ pub fn build_chunk_indx(
         CHUNK_TAG_EOF,
     ];
     let mut builder = IndxBuilder::new(tagx, 1);
-    builder.set_cncx_count(num_cncx);
+
+    let selectors: Vec<String> = chunks.iter().map(|c| c.selector.clone()).collect();
+    let (cncx, cncx_offsets) = build_cncx_with_offsets(&selectors)?;
+    builder.set_cncx_count(cncx.len() as u32);
 
     for (i, chunk) in chunks.iter().enumerate() {
         // Control byte: all tags present
@@ -1071,16 +1064,7 @@ pub fn build_chunk_indx(
         builder.add_entry(name, tag_data);
     }
 
-    builder.build()
-}
-
-/// Calculate CNCX offsets for a list of selectors. Must stay consistent with
-/// `build_cncx` (both defer to `build_cncx_with_offsets`), including the
-/// record rollover: offsets encode `record_number * 0x10000 + within_record`.
-pub fn calculate_cncx_offsets(selectors: &[String]) -> Vec<u32> {
-    build_cncx_with_offsets(selectors)
-        .map(|(_, offsets)| offsets)
-        .unwrap_or_default()
+    Ok((builder.build()?, cncx))
 }
 
 // NCX (Table of Contents) index tags
@@ -1167,8 +1151,8 @@ pub type IndxAndCncxRecords = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 /// A guide entry — maps an EPUB landmark to a Kindle navigation point.
 #[derive(Debug, Clone)]
 pub struct GuideBuildEntry {
-    /// Guide type ("cover", "title-page", "toc", "start", "text", "notes", etc.).
-    /// Used as the index entry's name; Kindle treats it as the lookup key.
+    /// Guide type ("cover", "title-page", "toc", "start", "text", "notes", etc.),
+    /// the index entry's name and lookup key.
     pub guide_type: String,
     /// Display label (CNCX).
     pub title: String,
@@ -1241,7 +1225,6 @@ pub fn build_ncx_indx(entries: &[NcxBuildEntry]) -> io::Result<IndxAndCncxRecord
         NCX_TAG_POS_FID,
         NCX_TAG_EOF,
     ];
-    // libmobi / Kindle compute control_byte_count from the TAGX itself by
     let mut builder = IndxBuilder::new(tagx, 1);
 
     // Build CNCX with labels
@@ -1337,9 +1320,8 @@ mod tests {
         assert_eq!(count_set_bits(0xFF), 8);
     }
 
-    /// The tags and CNCX offsets here are the decoded values of a real New
-    /// Yorker issue's NCX (`TAGX: 1,2,3,4,5 | 21,22,23 | 69,70,71`), so this
-    /// pins the tag→meaning mapping the periodical model depends on.
+    /// Tags and CNCX offsets of a periodical's NCX, `TAGX: 1,2,3,4,5 | 21,22,23 |
+    /// 69,70,71`, decoded into the periodical fields.
     #[test]
     fn test_parse_ncx_index_periodical_tags() {
         let mut cncx = Cncx::new();
@@ -1418,8 +1400,7 @@ mod tests {
         assert_eq!(parsed[3].author, None);
     }
 
-    /// A plain book's NCX uses tags 1–4 and 21 only; every periodical field
-    /// stays empty, which is what marks it as not a periodical.
+    /// A plain book's NCX: tags 1–4 and 21 only, every periodical field empty.
     #[test]
     fn test_parse_ncx_index_book_has_no_periodical_tags() {
         let mut cncx = Cncx::new();

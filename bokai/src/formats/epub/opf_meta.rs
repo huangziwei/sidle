@@ -3,6 +3,7 @@
 //! Helpers that compute canonical OPF `<meta>` values from book facts.
 
 /// Resolve the Kindle `primary-writing-mode` hint from a book's writing mode
+/// and page-progression direction.
 pub fn primary_writing_mode(writing_mode: Option<&str>, ppd: Option<&str>) -> Option<String> {
     let wm = writing_mode.unwrap_or("horizontal-tb");
     let ppd = ppd.unwrap_or("ltr");

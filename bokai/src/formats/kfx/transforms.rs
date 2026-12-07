@@ -109,6 +109,8 @@ impl AttributeTransform for IdentityTransform {
 /// Transformer for KFX link references.
 ///
 /// Handles conversion between:
+/// - Raw: `kindle:pos:fid:0001:off:0000012A` or internal anchor IDs
+/// - IR: `LinkData::KindlePosition` or `LinkData::Internal` or `LinkData::External`
 #[derive(Debug, Clone)]
 pub struct KfxLinkTransform;
 
@@ -164,7 +166,8 @@ fn parse_kfx_link(raw: &str, anchors: Option<&HashMap<String, String>>) -> LinkD
 
 /// Parse kindle:pos:fid:XXXX:off:YYYYYYYY format.
 fn parse_kindle_position(raw: &str) -> Option<LinkData> {
-    // Format: kindle:pos:fid:XXXX:off:YYYYYYYY
+    // Format: kindle:pos:fid:XXXX:off:YYYYYYYY, where XXXX is the base32-encoded
+    // fragment id and YYYYYYYY the hex-encoded offset.
 
     let parts: Vec<&str> = raw.split(':').collect();
     if parts.len() < 6 {
@@ -172,6 +175,11 @@ fn parse_kindle_position(raw: &str) -> Option<LinkData> {
     }
 
     // parts[0] = "kindle"
+    // parts[1] = "pos"
+    // parts[2] = "fid"
+    // parts[3] = base32 fid
+    // parts[4] = "off"
+    // parts[5] = hex offset
 
     if parts[2] != "fid" || parts[4] != "off" {
         return None;
@@ -240,6 +248,7 @@ fn encode_kfx_link(link: &LinkData) -> String {
 /// Transformer for image resource references.
 ///
 /// On import: passes through the short resource name (e.g., "e6")
+/// On export: looks up the short name in ResourceRegistry (e.g., "epub/images/cover.jpg" → "e0").
 #[derive(Debug, Clone)]
 pub struct ResourceTransform;
 
@@ -278,6 +287,7 @@ pub fn format_to_kfx_symbol(format: MediaFormat) -> u64 {
         MediaFormat::Gif => KfxSymbol::Gif as u64,
         MediaFormat::Jxr => KfxSymbol::Jxr as u64,
         // SVG and WebP are rasterized to JPEG before bundling, so the symbol is
+        // accurate by the time it is written.
         MediaFormat::Svg => KfxSymbol::Jpg as u64,
         MediaFormat::WebP => KfxSymbol::Jpg as u64,
         MediaFormat::Ttf => KfxSymbol::Jpg as u64,

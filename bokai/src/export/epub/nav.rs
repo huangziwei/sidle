@@ -101,11 +101,14 @@ pub fn emit_nav(doc: &NavDoc) -> String {
     }
 
     // Landmarks nav, derived from the same guide entries the EPUB-2
+    // `<guide>` block uses.
     if !doc.landmarks.is_empty() {
         s.push_str("  <nav epub:type=\"landmarks\" id=\"landmarks\" hidden=\"\">\n");
         s.push_str("    <h2>Landmarks</h2>\n");
         s.push_str("    <ol>\n");
         // EPUB 3 forbids two landmarks that share an epub:type AND reference
+        // the same resource (epubcheck RSC-005), so the first of any (type, href)
+        // pair is kept and later repeats are dropped.
         let mut seen_landmarks: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
         for g in doc.landmarks {

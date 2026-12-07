@@ -23,6 +23,8 @@ pub struct SyncProgress {
 }
 
 /// Scan `documents/Sidle/` over `transport`, returning each `.sdr` directory's
+/// `.yjr` (annotations) and `.yjf` (last-read position) bytes — either may be
+/// absent.
 pub fn collect_device_yjr(transport: &dyn Transport) -> Result<Vec<CollectedYjr>> {
     let sidle = TPath::parse("documents/Sidle");
     // Resolve `documents/Sidle` ONCE and read each `.sdr`'s sidecars by handle in
@@ -81,7 +83,7 @@ fn push_device_annotations(
             );
             continue;
         }
-        // Checkpoint what we wrote. The next connect compares the device's file
+        // Checkpoint what we wrote.
         let sha = import::sha256_of_bytes(&outgoing.bytes);
         db.with(|conn| db::set_yjr_sync_sha(conn, device_serial, outgoing.book_id, &sha, now))?;
         report.pushed_books += 1;
@@ -91,6 +93,7 @@ fn push_device_annotations(
 }
 
 /// Import annotations off any connected Kindle into the library — mass-storage
+/// via core's `std::fs` scan, MTP via the [`Transport`] scan above.
 pub fn import_device_annotations(
     device: &DeviceInfo,
     transport: &dyn Transport,
@@ -102,6 +105,8 @@ pub fn import_device_annotations(
     let mut report = match device.mass_storage_mount() {
         Some(mount) => {
             // Mass-storage has a real volume — bypass the transport and use
+            // the `std::fs` scanner so the USB scan + DB import can happen
+            // under one lock (the volume IO is local-fast).
             let imported =
                 db.with(|conn| ingest::import_from_device(conn, &mount, &device.serial, &now));
             // Push back over the transport, which for mass-storage is the same
@@ -202,6 +207,7 @@ mod tests {
     use crate::library::device::mass_storage::transport::MassStorageTransport;
 
     // Drives the collector through the mass-storage transport (MTP can't be
+    // unit-tested without a device).
     #[test]
     fn collects_yjr_and_yjf_over_transport() {
         let tmp = tempfile::tempdir().unwrap();

@@ -20,7 +20,7 @@ pub struct FontRecord {
     pub ext: &'static str,
 }
 
-/// Decode one `FONT` record into a usable font file. `None` when the record
+/// Decode one `FONT` record into a usable font file.
 pub fn parse_font_record(record: &[u8]) -> Option<FontRecord> {
     if record.len() < 24 || &record[..4] != b"FONT" {
         return None;

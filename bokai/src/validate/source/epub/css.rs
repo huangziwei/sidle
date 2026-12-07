@@ -30,6 +30,9 @@ pub fn syntax_errors(css: &str) -> Vec<SyntaxError> {
             Token::Open(c, line) => open.push((c, line)),
             Token::Close(c) => {
                 // A close with nothing open, or closing the wrong bracket, is
+                // recovered from rather than reported: CSS defines that
+                // recovery, and a stray `}` is how minifiers and preprocessors
+                // routinely end a file.
                 if let Some(i) = open.iter().rposition(|(o, _)| matching(*o) == c) {
                     open.truncate(i);
                 }
@@ -184,6 +187,8 @@ pub fn url_tokens_with_empties(css_raw: &str) -> (Vec<String>, usize) {
 }
 
 /// The `url(...)` targets that appear inside `@font-face` rules — the CSS
+/// contexts epubcheck types as FONT references (remote-exempt in EPUB 3, so an
+/// undeclared remote font there is RSC-008 rather than RSC-006).
 pub fn font_face_url_tokens(css_raw: &str) -> std::collections::HashSet<String> {
     let css = strip_comments(css_raw);
     let mut out = std::collections::HashSet::new();

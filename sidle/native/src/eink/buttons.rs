@@ -16,10 +16,10 @@ const KEY_PAGEUP: u16 = 104;
 const KEY_PAGEDOWN: u16 = 109;
 const EVENT_BYTES: usize = 16;
 
-// Same EVIOCGRAB as touch.rs — _IOW('E', 0x90, int) = 0x40044590. The call
+// Same EVIOCGRAB as touch.rs — _IOW('E', 0x90, int) = 0x40044590.
 const EVIOCGRAB: libc::c_int = 0x40044590;
 
-/// Which bezel button fired. Hardware-confirmed KOA2 mapping: top button
+/// Which bezel button fired.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageButton {
     Prev,
@@ -101,7 +101,7 @@ impl Buttons {
     }
 
     /// Read one event record. The caller polls first, so a record is available
-    /// and this won't block. Returns `Some` only on a key *press* (`value==1`)
+    /// and this won't block.
     pub fn read_one(&mut self) -> Result<Option<PageButton>> {
         let mut buf = [0u8; EVENT_BYTES];
         self.file
@@ -117,6 +117,8 @@ impl Buttons {
         if type_ == EV_KEY && value == 1 {
             let btn = match code {
                 // Hardware-confirmed on KOA2: the *top* button emits
+                // KEY_PAGEUP and the *bottom* emits KEY_PAGEDOWN, and the user
+                // reads top = forward.
                 KEY_PAGEUP => Some(PageButton::Next),
                 KEY_PAGEDOWN => Some(PageButton::Prev),
                 _ => None,

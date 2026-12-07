@@ -1,12 +1,17 @@
 //! Typed (deep) encode input and the **forward sample conversion** into the
 //! "pre-bias" `i32` domain the forward transform consumes. The exact inverse
 //! of the decoder's output-formatting chain, stage by stage:
+//! `add_bias` → `compute_scaling` → `postscaling_process` read backwards is
+//! un-postscale (`>> shift_bits`), un-scale (`<< 3` when `scaled_flag`),
+//! un-bias (`− (bias_base >> shift_bits) << 3·scaled`).
 
 use crate::decode::consts::{
     BD1BLACK1, BD1WHITE1, BD5, BD8, BD10, BD16, BD16F, BD16S, BD32F, BD32S, BD565,
 };
 
 /// Typed sample planes for [`crate::encode_typed`] — one `Vec` per component
+/// (R,G,B\[,A\] order, or a single gray plane), each row-major with
+/// `len == width × height`, mirroring `decode::pixels::SampleType`.
 pub enum SamplePlanes<'a> {
     /// 8-bit unsigned (BD8) — the [`crate::ImageInput`] family
     /// (`8bppGray` / `24bppRGB` / `32bppBGRA`), routed through the identical
@@ -21,10 +26,13 @@ pub enum SamplePlanes<'a> {
     /// 32-bit signed fixed-point (BD32S): `32bppGrayFixed` / `96bppRGBFixed`.
     I32(&'a [Vec<i32>]),
     /// IEEE-754 **half** bit patterns (BD16F): `16bppGrayHalf` /
+    /// `48bppRGBHalf`.
     F16(&'a [Vec<u16>]),
     /// IEEE-754 **single** bit patterns (BD32F): `32bppGrayFloat` /
     /// `128bppRGBFloat`. The codestream codes a custom float
     /// (`len_mantissa = 13`, `exp_bias = 4` — the reference defaults, cloned)
+    /// through the same sign-magnitude fold, keeping the top 13 mantissa
+    /// bits **rounded** (half-up) — the float analog of BD32S's shift_bits.
     F32(&'a [Vec<u32>]),
     /// Radiance shared-exponent **RGBE** (`32bppRGBE`, BD8 + `OUT_RGBE`):
     /// exactly 4 byte planes — R, G, B mantissas and the shared exponent E.
@@ -34,6 +42,7 @@ pub enum SamplePlanes<'a> {
     /// round-trips the packed words exactly.
     Packed555(&'a [Vec<u16>]),
     /// Packed 5-6-5 RGB words (`16bppRGB565`, BD565): ONE plane of u16
+    /// words, channel 0 low, the 6-bit channel in the middle.
     Packed565(&'a [Vec<u16>]),
     /// Packed 10-10-10 RGB words (`32bppRGB101010`, BD10): ONE plane of u32
     /// words, channel 0 in the low 10 bits.
@@ -57,6 +66,9 @@ fn fold_f16(h: u16) -> i32 {
 }
 
 /// The BD32F fold: IEEE single bits → the custom-float pseudo-integer
+/// (`(E << len_mantissa) | M`, sign-magnitude) — a line-for-line clone of
+/// libjxr's `Forward_Float` (strenc.c), the forward inverse of the decoder's
+/// `postscale_f32`.
 fn fold_f32(bits: u32, lm: i32, eb: i32) -> i32 {
     if bits & 0x7fff_ffff == 0 {
         return 0;
@@ -386,6 +398,11 @@ fn raw_plane(samples: &SamplePlanes<'_>, i: usize) -> Vec<i32> {
 }
 
 /// CMYK → internal YUVK forward — a clone of libjxr's `_CC_CMYK` lifting +
+/// its asymmetric bias placement (strenc.c:415/1970: `U = c, V = −y,
+/// K = k, Y = iOffset − m` with `iOffset` the FULL bias): the exact
+/// inverse of the decoder's Table-186 lifting + its half-bias CMYK
+/// `add_bias` arm (numerically proven over the full byte range, both
+/// arithmetic modes).
 pub(super) fn cmyk_prebias(samples: &SamplePlanes<'_>, scaled: bool) -> Vec<Vec<i32>> {
     let d = samples.depth();
     let sh = if scaled { 3 } else { 0 };

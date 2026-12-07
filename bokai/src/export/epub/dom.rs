@@ -140,7 +140,7 @@ impl Dom {
         n
     }
 
-    /// Set `el`'s inline text, expanding `'\n'` into `<br/>` children. KFX
+    /// Set `el`'s inline text, expanding `'\n'` into `<br/>` children.
     pub fn set_inline_text(&mut self, el: NodeId, text: &str) {
         let mut parts = text.split('\n');
         if let Some(first) = parts.next() {
@@ -407,7 +407,8 @@ pub fn strip_empty_spans(
             let span_children: Vec<NodeId> = dom.get(id).children.clone();
             let span_tail = dom.get(id).tail.clone().unwrap_or_default();
 
-            // 1. Splice span.text into the preceding text slot:
+            // 1. Splice span.text into the preceding text slot: the parent's text at
+            //    position 0, else the previous sibling's tail.
             if !span_text.is_empty() {
                 if pos == 0 {
                     let parent = dom.get_mut(parent_id);
@@ -474,6 +475,9 @@ pub fn strip_empty_spans(
 }
 
 /// True when a `<div>` carries no attributes of any kind — directly on the DOM
+/// node (e.g. an `id` stamped by the anchor pass) OR pending in the caller's
+/// class / inline-style / layout-hint maps (not yet flushed to attrs at
+/// consolidate time).
 fn div_is_bare(
     dom: &Dom,
     element_classes: &HashMap<NodeId, Vec<String>>,
@@ -662,6 +666,7 @@ pub fn consolidate_part(
 }
 
 /// Ensure every `<ol>`/`<ul>` has only `<li>` (plus `<script>`/`<template>`)
+/// direct children — the only children a list may have (epubcheck RSC-005).
 pub fn normalize_lists_dom(dom: &mut Dom) {
     for id in 0..dom.len() {
         if !matches!(dom.get(id).tag.as_str(), "ol" | "ul") {
@@ -702,6 +707,7 @@ pub fn normalize_lists_dom(dom: &mut Dom) {
 }
 
 /// Replace EOL characters (`\n` / `\r` / ` ` / ` `) inside
+/// element text or tail with explicit `<br/>` elements.
 pub fn replace_eol_with_br_dom(dom: &mut Dom) {
     const EOL_CHARS: &[char] = &['\n', '\r', '\u{2028}', '\u{2029}'];
     let mut id = 0;
@@ -739,6 +745,7 @@ pub fn replace_eol_with_br_dom(dom: &mut Dom) {
 }
 
 /// Fold pending per-element classes + inline styles onto the DOM as actual
+/// `class=` / `style=` attributes.
 pub fn finalize_attrs(
     dom: &mut Dom,
     element_classes: &HashMap<NodeId, Vec<String>>,

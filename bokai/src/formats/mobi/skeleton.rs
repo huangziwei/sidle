@@ -125,6 +125,7 @@ impl Skeleton {
     }
 
     /// Get the reassembled file content (chunks inserted into the skeleton
+    /// at their `insert_pos`).
     pub fn rebuild(&self) -> Vec<u8> {
         // Sort chunks by their position-within-skel so multiple chunks per
         // skel insert in order. (In the current writer there's always one
@@ -217,6 +218,7 @@ impl Chunker {
         }
 
         // Build SKEL and Chunk tables directly from the per-file chunks
+        // produced by process_file.
         let mut chunk_table: Vec<ChunkEntry> = Vec::new();
         let mut seq_num = 0usize;
         for skel in &mut skeletons {
@@ -249,6 +251,8 @@ impl Chunker {
         let text: Vec<u8> = skeletons.iter().flat_map(|s| s.raw_text()).collect();
 
         // Build aid_offset_map by scanning the *reassembled* book — chunks
+        // inserted into their skeletons — because `chunk_table.insert_pos`
+        // is in reassembled coordinates.
         let rebuilt: Vec<u8> = skeletons.iter().flat_map(|s| s.rebuild()).collect();
         let aid_offset_map = self.build_aid_offset_map(&rebuilt, &chunk_table);
 
@@ -291,7 +295,7 @@ impl Chunker {
                 if quote == b'"' {
                     let aid = String::from_utf8_lossy(aid_bytes).to_string();
 
-                    // `offset` is in reassembled coordinates. Find the chunk
+                    // `offset` is in reassembled coordinates.
                     let (seq_num, offset_in_chunk) = if chunk_table.is_empty() {
                         (0usize, offset)
                     } else {
@@ -364,7 +368,7 @@ impl Chunker {
         // Split body content into ~CHUNK_SIZE pieces at `<` tag boundaries.
         let body_chunks = split_body_into_chunks(body_content, CHUNK_SIZE);
 
-        // Build the chunk selector from this file's body aid. Kindle's
+        // Build the chunk selector from this file's body aid.
         let body_aid = extract_body_aid(skel_prefix).unwrap_or_else(|| "0000".to_string());
         let selector = format!("P-//*[@aid='{body_aid}']");
 
@@ -399,6 +403,7 @@ impl Chunker {
 const CHUNK_SIZE: usize = 8192;
 
 /// Extract the `aid="…"` value from the `<body…>` tag inside the scaffold
+/// prefix.
 fn extract_body_aid(skel_prefix: &[u8]) -> Option<String> {
     use memchr::memmem;
     let body_pos = memmem::find(skel_prefix, b"<body")?;

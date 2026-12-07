@@ -352,7 +352,7 @@ const GENERIC_FAMILIES: &[&str] = &[
     "fangsong",
 ];
 
-/// A background-position axis for serialization. `Auto` in either axis means
+/// A background-position axis for serialization.
 fn position_or_zero(len: super::properties::Length) -> super::properties::Length {
     match len {
         super::properties::Length::Auto => super::properties::Length::Percent(0.0),

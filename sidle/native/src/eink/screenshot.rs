@@ -16,6 +16,7 @@ const SCREENSHOT_DIR: &str = "/mnt/us/screenshots";
 const FLASH_MS: u64 = 120;
 
 /// Save the current screen to a timestamped PNG, flash white as feedback, then
+/// restore the screen.
 pub fn capture(fb: &mut Framebuffer) -> Result<PathBuf> {
     let dir = Path::new(SCREENSHOT_DIR);
     std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;

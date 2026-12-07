@@ -66,6 +66,7 @@ fn inspect(mount: &Path) -> Option<DeviceInfo> {
     let version_path = mount.join("system").join("version.txt");
     let raw = std::fs::read_to_string(&version_path).ok()?;
     // version.txt is the Kindle-only marker + firmware/model line; it carries
+    // NO serial.
     let serial = usb_kindle_serial()
         .or_else(|| ensure_device_id(mount))
         .unwrap_or_else(|| anon_serial(mount));
@@ -84,7 +85,7 @@ fn inspect(mount: &Path) -> Option<DeviceInfo> {
     })
 }
 
-/// Read or create `<kindle>/.sidle/device_id`. We use this as a stable
+/// Read or create `<kindle>/.sidle/device_id`.
 fn ensure_device_id(mount: &Path) -> Option<String> {
     let dir = mount.join(".sidle");
     let id_path = dir.join("device_id");

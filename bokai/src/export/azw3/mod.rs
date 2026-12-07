@@ -10,8 +10,8 @@ use flate2::write::ZlibEncoder;
 
 use crate::export::epub::guess_media_type;
 use crate::formats::mobi::index::{
-    GuideBuildEntry, NcxBuildEntry, build_chunk_indx, build_cncx, build_guide_indx, build_ncx_indx,
-    build_skel_indx, calculate_cncx_offsets,
+    GuideBuildEntry, NcxBuildEntry, build_chunk_indx, build_guide_indx, build_ncx_indx,
+    build_skel_indx,
 };
 use crate::formats::mobi::skeleton::{Chunker, ChunkerResult};
 use crate::formats::mobi::writer_transform::{
@@ -133,6 +133,9 @@ impl BookContext {
             let href = book.source_id(id).unwrap_or("unknown.xhtml").to_string();
             let data = book.load_raw(id)?;
             // Guess from the extension so a non-XHTML spine item (SVG-in-spine
+            // is legal EPUB) keeps its real type and is routed to resource
+            // records, not the text/chunker pipeline; fall back to XHTML only
+            // for unknown/extensionless names.
             let media_type = match guess_media_type(&href).as_str() {
                 "application/octet-stream" => "application/xhtml+xml".to_string(),
                 _ => guess_media_type(&href),
@@ -263,6 +266,10 @@ impl BookContext {
 }
 
 /// Rewrite each TOC entry's `#eid[:offset]` placeholder href to its resolved
+/// `file#frag` form (recursively over children) via the shared
+/// [`resolve_nav_href`](crate::export::epub::resolve_nav_href), so the
+/// chunker's id_map lookup in `flatten_toc` finds a distinct position per
+/// entry.
 fn resolve_toc_hrefs(
     entries: &mut [TocEntry],
     book: &Book,

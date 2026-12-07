@@ -394,7 +394,7 @@ impl EpubExporter {
         // 6b. Write toc.ncx (legacy fallback for EPUB 2 readers)
         let ncx = nav::emit_ncx(&nav::NcxDoc {
             title: &book.metadata().title,
-            identifier: &book.metadata().identifier,
+            identifier: &book.metadata().identity(),
             toc: &toc_points,
             toc_fallback_href: toc_fallback.as_deref(),
         });
@@ -1044,7 +1044,7 @@ pub fn build_package_into(
         // toc.ncx (legacy fallback for EPUB 2 readers).
         let ncx = nav::emit_ncx(&nav::NcxDoc {
             title: &book.metadata().title,
-            identifier: &book.metadata().identifier,
+            identifier: &book.metadata().identity(),
             toc: &toc_points,
             toc_fallback_href: toc_fallback,
         });
@@ -1411,7 +1411,7 @@ fn build_opf_metadata(
         creators,
         contributors,
         language: md.language.clone(),
-        identifier: md.identifier.clone(),
+        identifier: md.identity(),
         asin: md.asin.clone(),
         modified: crate::util::time_now_iso8601_utc(),
         date,

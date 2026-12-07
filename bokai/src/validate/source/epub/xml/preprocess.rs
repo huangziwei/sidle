@@ -195,6 +195,9 @@ fn is_ncname(s: &str) -> bool {
 }
 
 /// The organisation a custom namespace is impersonating, if any. epubcheck
+/// reports a namespace whose *host* contains `w3.org` or `idpf.org` but which is
+/// not one of the namespaces XHTML actually uses, because that is nearly always
+/// a typo in a real namespace rather than a deliberate private one.
 fn reserved_host(uri: &str) -> Option<&'static str> {
     let host = uri
         .split_once("://")

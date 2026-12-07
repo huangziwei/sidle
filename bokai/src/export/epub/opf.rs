@@ -421,6 +421,7 @@ pub fn make_manifest_id(filename: &str, taken: impl Fn(&str) -> bool) -> String 
 }
 
 /// EPUB 3 manifest `properties` a content document must declare (OPF-014):
+/// `svg` / `mathml` / `scripted` when the XHTML embeds those elements.
 pub fn xhtml_content_properties(xml: &str) -> Vec<&'static str> {
     let mut props = Vec::new();
     if contains_element(xml, "svg") {

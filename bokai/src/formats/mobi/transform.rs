@@ -34,6 +34,9 @@ enum RefKind {
 /// Transform kindle: references in HTML to standard EPUB-style paths.
 ///
 /// Converts:
+/// - `kindle:flow:XXXX` → `styles/styleNNNN.css`
+/// - `kindle:pos:fid:XXXX:off:YYYY` → `partNNNN.html#id` or `partNNNN.html`
+/// - `kindle:embed:XXXX` → `images/image_NNNN.ext`
 pub fn transform_kindle_refs(
     html: &[u8],
     elems: &[DivElement],
@@ -181,6 +184,8 @@ fn resolve_pos_fid(
         return (elem.file_number as usize, None);
     }
     // Reassembled chunk start + off (KindleUnpack's `getIDTag`): `raw_text`
+    // is the reassembled flow (chunks spliced into their skeletons), and
+    // `reassembled_pos` is where this chunk's content lands there.
     let file_num = elem.file_number as usize;
     let target_pos = elem.reassembled_pos + offset as u32;
     let anchor = find_nearest_id_kind(raw_text, target_pos as usize, file_num, file_starts);
@@ -324,7 +329,7 @@ fn extract_tag_anchor(tag: &[u8]) -> Option<(String, bool)> {
     }
 }
 
-/// Read a single-/double-quoted attribute value from a tag's bytes. The
+/// Read a single-/double-quoted attribute value from a tag's bytes.
 fn attr_value_in_tag(tag: &[u8], attr_name: &[u8]) -> Option<String> {
     let mut needle = Vec::with_capacity(attr_name.len() + 2);
     needle.push(b' ');
@@ -499,6 +504,7 @@ pub fn ensure_html_lang_dual(html: &[u8], default_lang: &str) -> Vec<u8> {
     let attrs = &html[after_html..tag_end];
 
     // A repeated `lang`/`xml:lang` is malformed XML (epubcheck RSC-016
+    // fatal, which kills all content checks for the file).
     let mut lang_spans = attr_spans(attrs, b"lang");
     let mut xml_lang_spans = attr_spans(attrs, b"xml:lang");
     if lang_spans.len() > 1 || xml_lang_spans.len() > 1 {
@@ -806,6 +812,9 @@ fn convert_block_tag(tag: &[u8]) -> Vec<u8> {
         ] {
             for (s, e) in attr_spans(attrs, attr) {
                 // The attribute is invalid XHTML on any of these tags, so it
+                // is always dropped; the CSS translation is emitted only
+                // where the kindlegen semantics are known (`width` =
+                // paragraph indent).
                 let value = if paragraphs_only && !is_para {
                     None
                 } else {
@@ -1025,6 +1034,7 @@ fn font_size_keyword(raw: &str) -> Option<&'static str> {
 /// Find `attr="value"` (or `attr='value'`) inside an attribute byte slice and
 /// return the value. Looks for the attribute name preceded by ASCII
 /// whitespace OR appearing at the start of the slice — avoids matching e.g.
+/// `xml:lang` when searching for `lang`.
 pub(super) fn extract_attr_value<'a>(attrs: &'a [u8], name: &[u8]) -> Option<&'a [u8]> {
     let (start, end) = attr_spans(attrs, name).into_iter().next()?;
     let span = &attrs[start..end];
@@ -1145,6 +1155,8 @@ fn drop_image_href(tag: &[u8]) -> Vec<u8> {
 }
 
 /// Rewrite `kindle:embed:XXXX(?mime=…)` URLs in CSS to stylesheet-relative
+/// asset paths via the embed-index → path map the importer built from its
+/// discovered assets (fonts and images alike).
 pub fn rewrite_kindle_embed_in_css(
     css: &[u8],
     paths: &std::collections::HashMap<usize, String>,
@@ -1198,6 +1210,8 @@ pub fn rewrite_kindle_embed_in_css(
 }
 
 /// Drop `@font-face` rules whose `src` references a `kindle:embed:` resource
+/// that [`rewrite_kindle_embed_in_css`] could not resolve to an extracted
+/// asset.
 pub fn strip_kindle_embed_font_faces(css: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(css.len());
     let mut pos = 0;
@@ -1334,6 +1348,7 @@ fn clean_tag(tag: &[u8], linked_aids: &std::collections::HashSet<String>) -> Vec
                 }
             }
             // A linked aid becomes the element's id — `transform_kindle_refs`
+            // emits hrefs pointing at `#aid-{value}`.
             if attr_name == b"aid"
                 && !injected_id
                 && let Ok(val) = std::str::from_utf8(value)
@@ -1444,7 +1459,7 @@ fn ensure_img_alt(tag: &[u8]) -> Vec<u8> {
         return tag.to_vec();
     }
 
-    // Insert `alt=""` before the closing punctuation. For self-closing
+    // Insert `alt=""` before the closing punctuation.
     let insert_pos = if tag.ends_with(b"/>") {
         tag.len() - 2
     } else if tag.ends_with(b">") {
@@ -1602,6 +1617,10 @@ srcset=\"../images/logo-2x.png 2x, ../images/logo.png 1x\" alt=\"Logo\"/>";
     #[test]
     fn test_find_nearest_id_prefers_enclosing_id() {
         // pos:fid resolution walks back to the element owning the (on-disk)
+        // position and returns its anchor, preferring a real id/name over the
+        // transient kindlegen aid — so a link into an already-id'd element
+        // resolves to the surviving id, not an aid-… the stripper won't
+        // re-inject onto an id'd tag.
         let raw = b"<html><head></head><body ><div class=\"main\" aid=\"AA\">\
 <p id=\"para\" aid=\"BB\">text</p><h1 aid=\"CC\">head</h1></div></body></html>";
         let file_starts = [(0u32, 0u32)];

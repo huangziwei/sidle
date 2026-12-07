@@ -162,6 +162,8 @@ export class Overlayer {
     }
     // make an exact copy of an image in the overlay
     // one can then apply filters to the entire element, without affecting them;
+    // it's a bit silly and probably better to just invert images twice
+    // (though the color will be off in that case if you do heu-rotate)
     static copyImage([rect], options = {}) {
         const { src } = options
         const image = createSVGElement('image')

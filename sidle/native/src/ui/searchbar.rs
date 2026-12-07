@@ -95,8 +95,10 @@ pub enum Tap {
     /// grid view.
     Sync,
     /// The right-hand button in the **library** view: pull the picker's next
+    /// binary from sidle-server (the LAN self-update).
     Update,
     /// The right-hand button in the **DRM** view: decrypt every on-device
+    /// purchase and push each to the desktop.
     DecryptAll,
 }
 
@@ -179,6 +181,8 @@ pub fn draw(fb: &mut Framebuffer, renderer: &mut TextRenderer, query: &str, with
 }
 
 /// Draw the two round action buttons flush to the right margin — **Sync** (left)
+/// and the source-dependent right disc — each a circle with a hand-drawn glyph
+/// (the font has none of 🔄 / ⤓ / 🔑).
 pub fn draw_buttons(fb: &mut Framebuffer, drm: bool) {
     let xres = fb.var.xres;
     let sc = Scale::of_width(xres);

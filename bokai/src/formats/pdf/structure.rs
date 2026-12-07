@@ -37,5 +37,6 @@ pub struct PdfDoc {
     /// Document outline (bookmarks). Empty if the PDF has none.
     pub outline: Vec<PdfOutlineItem>,
     /// Per-page display label (`page_labels[i]` for page `i`), from the catalog
+    /// `/PageLabels` number tree.
     pub page_labels: Vec<String>,
 }

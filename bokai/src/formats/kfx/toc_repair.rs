@@ -100,6 +100,8 @@ pub fn set_toc(kfx_bytes: &[u8], entries: &[TocEntry]) -> Result<Vec<u8>, KfxErr
 }
 
 /// Add a fresh inline toc `nav_container` to the book's existing
+/// `book_navigation` ($389) — the no-existing-toc case that most chapterless
+/// books hit.
 fn synthesize_toc(
     kfx_bytes: &[u8],
     book: &BookData,
@@ -406,9 +408,11 @@ fn replace_container_entries(container: &IonValue, new_entries: &[IonValue]) -> 
 // ---------------------------------------------------------------------------
 
 /// Minimum distinct chapter links for a storyline to open a Contents page
+/// (below this, a stray forward link or two is just noise).
 const MIN_CONTENTS_LINKS: usize = 5;
 
 /// Minimum links for a storyline *continuing* an already-found Contents page
+/// ([`contents_page_entries`]).
 const MIN_CONTINUATION_LINKS: usize = 2;
 
 /// Derive a chapter list for [`set_toc`] from the book's own structure: the TOC
@@ -451,6 +455,9 @@ fn propose_from_book(book: &BookData) -> Vec<TocEntry> {
 }
 
 /// Where every element sits in the book, walked from the first reading order's
+/// sections and each section's page templates (which follow `story_name` into
+/// the storylines they render), so the scale covers exactly what a reader
+/// scrolls through.
 #[derive(Default)]
 struct DocumentOrder {
     /// `eid →` its ordinal across the whole book.
@@ -540,6 +547,9 @@ fn contents_page_entries(book: &BookData, order: &DocumentOrder) -> Vec<TocEntry
             continue;
         }
         // Where the storyline *is*, not where it points: a Contents page links
+        // forward into the chapters, so its targets' positions would sort it
+        // among them and make every page in the book look adjacent to the
+        // Contents page.
         let mut ids = HashSet::new();
         collect_ids(storyline, &mut ids);
         page.at = ids
@@ -628,6 +638,7 @@ impl ContentsPage {
     }
 
     /// Enough of a Contents page to continue `page`, and near enough in the book
+    /// to be the same page.
     fn continues(&self, page: &ContentsPage) -> bool {
         self.links.len() >= MIN_CONTINUATION_LINKS
             && self.is_link_dense()
@@ -874,6 +885,9 @@ mod tests {
     }
 
     /// End-to-end: overwrite the fixture's toc with a real chapter list, then
+    /// prove the rewritten container re-loads, the reader's toc extractor sees
+    /// the new entries, the TOC validator now passes, and it still converts to
+    /// EPUB.
     #[cfg(feature = "validate")]
     #[test]
     fn set_toc_rewrites_and_validates_ok() {
@@ -989,6 +1003,7 @@ mod tests {
     }
 
     /// End-to-end on a book that genuinely needs the repair: strip the declared
+    /// TOC, and `repair_toc` rebuilds it from the in-book Contents page.
     #[cfg(feature = "validate")]
     #[test]
     fn repair_rebuilds_a_stripped_toc_from_the_contents_page() {

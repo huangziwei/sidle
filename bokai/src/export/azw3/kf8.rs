@@ -371,22 +371,8 @@ impl Kf8Builder {
 
             // Build Fragment/Chunk index
             if !chunker_result.chunk_table.is_empty() {
-                let selectors: Vec<String> = chunker_result
-                    .chunk_table
-                    .iter()
-                    .map(|c| c.selector.clone())
-                    .collect();
-                // `calculate_cncx_offsets` shares `build_cncx`'s record rollover: its offsets encode
-                // `record_number << 16 | offset_within_record`.
-                let cncx_offsets = calculate_cncx_offsets(&selectors);
-                let cncx_records = build_cncx(&selectors)?;
-
+                let (chunk_records, cncx_records) = build_chunk_indx(&chunker_result.chunk_table)?;
                 self.frag_index = self.records.len() as u32;
-                let chunk_records = build_chunk_indx(
-                    &chunker_result.chunk_table,
-                    &cncx_offsets,
-                    cncx_records.len() as u32,
-                )?;
                 for record in chunk_records {
                     self.records.push(record);
                 }
@@ -643,6 +629,7 @@ impl Kf8Builder {
         record0.extend_from_slice(&extra_data_flags.to_be_bytes());
 
         // KF8 indices (at MOBI offsets 0xF4–0x108):
+        //   0xF4 ncx, 0xF8 frag, 0xFC skel, 0x100 datp, 0x104 guide
         record0.extend_from_slice(&self.ncx_index.to_be_bytes());
         record0.extend_from_slice(&self.frag_index.to_be_bytes());
         record0.extend_from_slice(&self.skel_index.to_be_bytes());
@@ -755,9 +742,8 @@ impl Kf8Builder {
             records.push((508, title_sort.as_bytes().to_vec()));
         }
 
-        // ASIN (113): a real ASIN passed through, else a deterministic one.
-        let asin = crate::formats::kfx::metadata::resolve_export_asin(&self.ctx.metadata)
-            .unwrap_or_else(|| "EBOK000000".to_string());
+        // ASIN (113): the same synthesized key a KFX export stamps.
+        let asin = crate::formats::kfx::metadata::resolve_export_asin(&self.ctx.metadata);
         records.push((113, asin.into_bytes()));
 
         // Document type (501)

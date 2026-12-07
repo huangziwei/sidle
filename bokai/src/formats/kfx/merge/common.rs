@@ -66,6 +66,9 @@ pub fn rewrite_cde_content_type_pdoc(value: &mut IonNode) -> bool {
 }
 
 /// Calibre-style `CR!` container id for a merged bundle when no source
+/// container supplies a stable id and no asset_id is recoverable from
+/// `$490` metadata — the one shared generator; callers pass a fixed salt
+/// (this last-resort arm has no stable book identity at hand).
 pub use crate::formats::kfx::serialization::generate_container_id;
 
 #[cfg(test)]

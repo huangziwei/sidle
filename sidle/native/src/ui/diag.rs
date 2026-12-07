@@ -28,7 +28,7 @@ fn btn_top(xres: u32, yres: u32) -> u32 {
     yres.saturating_sub(Scale::of_width(xres).u(BTN_H))
 }
 
-/// Map a tap to a button. Anything above the button row is dead space
+/// Map a tap to a button.
 pub fn hit(tx: u32, ty: u32, xres: u32, yres: u32) -> Option<Action> {
     if ty < btn_top(xres, yres) {
         return None;
@@ -41,6 +41,7 @@ pub fn hit(tx: u32, ty: u32, xres: u32, yres: u32) -> Option<Action> {
 }
 
 /// First 8 chars of the token, with a trailing `…` only when there's more
+/// hidden — never the full bearer secret.
 fn token_prefix(token: &str) -> String {
     let head = &token[..8.min(token.len())];
     if token.len() > 8 {
@@ -134,6 +135,8 @@ fn draw(
 }
 
 /// Two-zone button row at the bottom: `[ Exit ]` left half, `[ Retry ]`
+/// right half, a 2px top divider + a vertical mid divider in `pager`'s
+/// style.
 fn draw_buttons(fb: &mut Framebuffer, renderer: &mut TextRenderer) {
     let xres = fb.var.xres;
     let s = Scale::of_width(xres);

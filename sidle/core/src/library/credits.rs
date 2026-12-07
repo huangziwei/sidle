@@ -114,7 +114,7 @@ fn canonicalize<'a>(parts: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 /// The credits of bokai's parsed metadata, one per creator in order: Western
-/// names flipped, and a creator packing several names (see [`unpack`]) unpacked
+/// names flipped, and a creator packing several names (see `unpack`) unpacked
 /// into one credit each, every one keeping the creator's roles.
 pub fn from_metadata(meta: &bokai::Metadata) -> Vec<Credit> {
     meta.creators
@@ -139,13 +139,13 @@ pub fn from_author_line(author: &str) -> Vec<Credit> {
 }
 
 /// Canonical author list from a typed author line: names split on `&` or `「、」`,
-/// and on a comma between Han or Hangul names (see [`unpack`]); a comma in a Latin
+/// and on a comma between Han or Hangul names (see `unpack`); a comma in a Latin
 /// name is the `Surname, Given` separator.
 pub fn parse_input(s: &str) -> Vec<String> {
     canonicalize(s.split('&').flat_map(unpack))
 }
 
-/// `credits` with every credit whose name packs several (see [`unpack`]) unpacked
+/// `credits` with every credit whose name packs several (see `unpack`) unpacked
 /// into one credit per name in its place, each keeping its roles; every other
 /// credit as it is.
 pub fn unpacked(credits: &[Credit]) -> Vec<Credit> {

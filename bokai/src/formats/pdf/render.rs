@@ -195,6 +195,8 @@ mod macos {
             let page = unsafe { doc.pageAtIndex(page_index) }
                 .ok_or_else(|| RenderError::Render(format!("no page {page_index}")))?;
             // The MediaBox is the page a viewer shows (= Preview): its origin may be
+            // non-zero, and content/marks outside it (a press PDF's bleed + trim
+            // marks) are clipped, which is what we want.
             let bounds = unsafe { page.boundsForBox(PDFDisplayBox::MediaBox) };
             // `boundsForBox` reports the page's own box unrotated, while `drawWithBox` draws
             // it as displayed, so a quarter-turn page must be measured with axes swapped.
@@ -476,6 +478,8 @@ mod macos {
             }
 
             // Amazon ends every run with a space, folded into the final word's
+            // segment ("Anthropological " as one 16-unit word), and a run that is
+            // the whole of a short page gets one too.
             let mut content = content;
             if !content.ends_with(char::is_whitespace) {
                 content.push(' ');
@@ -497,6 +501,7 @@ mod macos {
 
         // Group units into visual lines by VERTICAL OVERLAP: a char whose whole
         // box sits below the current line's lowest point starts a new (lower)
+        // line.
         let mut runs: Vec<TextRun> = Vec::new();
         let mut cur: Vec<Unit> = Vec::new();
         let mut line_bottom: Option<f32> = None;
@@ -618,6 +623,9 @@ mod tests {
     }
 
     /// The rendered page and the text overlay must agree on a rotated page:
+    /// PDFKit draws the page as displayed but reports both its box and its glyph
+    /// boxes unrotated, so the raster is sized from the turned extents and the
+    /// glyph boxes are mapped into the same space.
     #[cfg(target_os = "macos")]
     #[test]
     fn rotated_page_overlay_lands_on_the_rendered_ink() {

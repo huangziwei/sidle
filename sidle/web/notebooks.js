@@ -15,6 +15,9 @@
   };
 
   // The Notes section's multi-select — the SAME SelectionController the Books
+  // section uses (library.js), so click / cmd / shift / lasso / select-all all
+  // behave identically. library.js's #main mousedown + keydown handlers route to
+  // this via window.Notebooks.selection() when Notes is the active section.
   const sel = new window.SelectionController({
     idAttr: "notebookId",
     orderedIds: () => nb.list.map((n) => n.id),
@@ -33,6 +36,8 @@
   });
 
   // The Notes list view uses the SAME shared TableView as Books (table.js): its
+  // columns become sortable, drag-to-reorder, and resizable, with order + widths
+  // persisted — no bespoke notebook table.
   const NOTEBOOK_COLUMNS = [
     { key: "title", label: "Title", sortable: true, render: (n) => nbTitle(n) },
     { key: "pages", label: "Pages", sortable: true, render: (n) => String(n.page_count) },
@@ -72,6 +77,8 @@
   let importing = false;
 
   // Local wall-clock as "YYYY-MM-DD HH:MM" (24-hour, minute precision) — drives
+  // the "Updated" column (on-device Date Modified) and the legacy-row title
+  // fallback in nbTitle.
   function fmtDate(iso) {
     if (!iso) return "";
     const d = new Date(iso);
@@ -244,6 +251,8 @@
 
   // ── Selection bar + bulk remove ─────────────────────────────────────────────
   // The selection MECHANICS (click / cmd / shift / lasso / select-all / clear)
+  // are the shared `sel` controller; only the bar's content and the bulk-remove
+  // action are notebook-specific.
 
   function selectedNotebooks() {
     return nb.list.filter((n) => sel.has(n.id));
@@ -514,6 +523,7 @@
   // ── Import ──────────────────────────────────────────────────────────────────
 
   // Default path (the toolbar + empty-state buttons): pull notebooks straight
+  // off the connected Kindle over MTP.
   async function importDevice() {
     if (importing) return; // already running — ignore a double click
     importing = true;
@@ -575,6 +585,8 @@
 
   // ── Open in the reader ───────────────────────────────────────────────────────
   // The paged SVG viewer renders inside the shared reader shell (#reader-view)
+  // as a third content mode, exactly like a PDF —
+  // see reader.js `openNotebook`.
   function openNotebook(n) {
     window.sidleReader?.openNotebook?.({
       id: n.id,
@@ -599,6 +611,9 @@
     }
 
     // Selection bar. The selection mechanics (click / lasso / Esc / Cmd-A /
+    // empty-click) come from the shared controller, driven by library.js's #main
+    // + document handlers when Notes is active — only these two buttons are
+    // notebook-specific.
     const selDelete = q("#nb-sel-delete");
     if (selDelete) {
       selDelete.addEventListener("click", () => {

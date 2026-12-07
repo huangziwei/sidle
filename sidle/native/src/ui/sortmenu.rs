@@ -151,7 +151,7 @@ fn draw_done(fb: &mut Framebuffer, renderer: &mut TextRenderer, layout: &Layout)
     renderer.draw(fb, x, baseline, label, false);
 }
 
-/// Draw the sort picker seeded with `initial`, then block until Done. Returns
+/// Draw the sort picker seeded with `initial`, then block until Done.
 pub fn run(
     fb: &mut Framebuffer,
     input: &mut Input,

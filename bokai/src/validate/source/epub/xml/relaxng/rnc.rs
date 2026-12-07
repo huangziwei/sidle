@@ -973,6 +973,7 @@ mod tests {
             ),
         ]);
         // `mod.rnc` declares no namespace of its own, so `inherit = svg` puts
+        // its `graphic` in the SVG namespace.
         assert!(valid(
             &mut arena,
             start,

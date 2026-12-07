@@ -6,6 +6,7 @@ use bokai::model::{Book, Format};
 pub struct FetchedImage {
     pub href: String,
     /// Media type of `bytes` as they actually are, sniffed on delivery rather
+    /// than taken from the manifest.
     pub mime: String,
     pub bytes: Vec<u8>,
 }

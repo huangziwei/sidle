@@ -80,13 +80,14 @@ impl ServerHandle {
     pub async fn start(&self, paths: LibraryPaths, port: u16) -> Result<ServerStatus> {
         self.inner.lock().await.port = port;
 
-        // Replace a running daemon rather than adopt it. The server deliberately
+        // Replace a running daemon rather than adopt it.
         if blocking(move || daemon::port_open(port)).await {
             if daemon::read_pid(&paths).is_none() {
                 return Ok(self.status(&paths).await);
             }
             self.stop(&paths).await;
             // The daemon drains in-flight requests before releasing the port, so
+            // binding before it lets go would fail the spawn below.
             if !blocking(move || daemon::wait_for_port_free(port, DRAIN_TIMEOUT)).await {
                 tracing::warn!("sidle-server did not release :{port}; adopting it");
                 return Ok(self.status(&paths).await);

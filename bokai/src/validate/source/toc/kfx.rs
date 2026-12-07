@@ -30,11 +30,15 @@ pub(super) fn evidence(book: &BookData) -> TocEvidence {
         // volume grouping, so a KFX 合本版 reads as unflattened.
         flattened: Default::default(),
         // Reading-order drift is EPUB-only too, and for a harder reason:
+        // reordering a KFX reading order moves every position with it, so the
+        // repair isn't a permutation of a list but a rebuild of the position,
+        // location and auxiliary maps — nothing this extractor can offer.
         misordered: Default::default(),
     }
 }
 
 /// The in-book Contents page's chapter links: distinct internal `link_to`
+/// destinations in the storyline that carries the most of them.
 fn in_book_contents(book: &BookData, anchors: &AnchorTable) -> (usize, Vec<String>) {
     let landmark_eid = toc_landmark_eid(book);
     let Some(storylines) = book.by_type.get(&(KfxSymbol::Storyline as u64)) else {
@@ -129,7 +133,7 @@ fn count_headings_in(
     }
 }
 
-/// Count storylines whose first text block is a bare chapter marker. Some editions
+/// Count storylines whose first text block is a bare chapter marker.
 fn count_section_heads(book: &BookData) -> usize {
     let Some(storylines) = book.by_type.get(&(KfxSymbol::Storyline as u64)) else {
         return 0;

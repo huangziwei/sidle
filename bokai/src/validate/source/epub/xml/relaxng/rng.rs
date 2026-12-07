@@ -162,6 +162,8 @@ impl<'a, R: Resolver> Compiler<'a, R> {
                 self.arena.fill(slot, Pattern::Ref(combined));
             }
             // A `ref` to a name no `define` ever supplies leaves its reserved
+            // slot a `Hole`, which matches nothing — so the grammar would
+            // silently reject every document that reaches it.
             let scope = self.scopes.last().unwrap();
             let dangling: Vec<&String> = scope
                 .slots
@@ -423,6 +425,9 @@ impl<'a, R: Resolver> Compiler<'a, R> {
             }
             "value" => {
                 // §4.12: a `<value>` with no `type` is `token` in the *built-in*
+                // library, whatever `datatypeLibrary` is in scope — inheriting
+                // the surrounding XSD library here would compare the literal in
+                // the wrong value space.
                 let datatype = match attr(doc, node, "type") {
                     None => DatatypeName {
                         library: String::new(),
@@ -493,6 +498,9 @@ impl<'a, R: Resolver> Compiler<'a, R> {
         // The content is every child except the leading name class — which §4.7
         // says is the *first* child, and only when there is no `name` attribute.
         // Dropping every name-class-looking child instead would swallow content:
+        // `choice` is both a name class and a pattern, so an element written
+        // `<element><name>a</name><choice>…</choice></element>` would lose its
+        // content and silently accept only the empty sequence.
         let mut kids: Vec<NodeId> = children(doc, node).collect();
         if attr(doc, node, "name").is_none() && !kids.is_empty() {
             kids.remove(0);
@@ -853,6 +861,8 @@ mod tests {
     }
 
     /// A prefixed `name="…"` is written in an *attribute value*, so the XML
+    /// parser never expanded it: its prefix resolves against the declarations in
+    /// scope in the grammar file, not against the inherited `ns`.
     #[test]
     fn a_prefixed_name_resolves_through_the_grammars_own_declarations() {
         let (mut arena, start) = compile(&[(

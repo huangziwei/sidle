@@ -1,6 +1,4 @@
 //! Fragment-list rebuild + symtab GC (mirrors a subset of `yj_structure.py`).
-//!
-//! For the kfx-zip → kfx mechanical port we need:
 
 use std::collections::HashSet;
 
@@ -68,6 +66,8 @@ fn for_each_symbol(node: &IonNode, cb: &mut impl FnMut(&str)) {
 /// Build calibre's `entity_dependencies` list (`$253` payload).
 ///
 /// For each `$260` (section) fragment we list every `$164` (external_resource)
+/// it references — transitively any `$417` (bcRawMedia) the resource itself
+/// names.
 pub fn determine_entity_dependencies(fragments: &[YJFragment]) -> Vec<IonNode> {
     use std::collections::{BTreeMap, BTreeSet};
 
@@ -191,6 +191,8 @@ pub fn rebuild_fragments_and_container_map(
     }
 
     // Prefer the source's $253 verbatim when available — KFXGEN already
+    // populated it with the transitive `$260 → $164 → $417` graph (the same
+    // graph calibre's `walk_fragment` would rebuild).
     let deps = if let Some(src) = existing_entity_deps {
         Some(src)
     } else {
@@ -264,6 +266,8 @@ fn flush_natural_chunk(chunk: &str, is_digit: Option<bool>, out: &mut String) {
 }
 
 /// Mirrors `check_symbol_table(rebuild=True)`: collect every symbol used by
+/// any non-container fragment, filter to those that resolve to local IDs,
+/// sort by `natural_sort_key`, and `replace_local_symbols` on the symtab.
 pub fn rebuild_symbol_table(fragments: &mut Vec<YJFragment>, symtab: &mut LocalSymbolTable) {
     let mut used: HashSet<String> = HashSet::new();
     for f in fragments.iter() {

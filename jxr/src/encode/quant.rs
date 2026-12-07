@@ -1,4 +1,4 @@
-//! Forward quantization: transform coefficient → quantized level. The exact
+//! Forward quantization: transform coefficient → quantized level.
 
 use crate::decode::consts::{DC, HP, LP};
 use crate::decode::state::quant_map;

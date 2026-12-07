@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use crate::library::import::{sha256_of_bytes, write_bytes_atomic};
 
 /// Replace the cover inside `kfx_path` with `new_image` (JPEG/PNG/WebP — bokai
+/// normalizes to a sleep-screen-safe JFIF JPEG).
 pub fn replace_cover(kfx_path: &Path, new_image: &[u8]) -> Result<String> {
     let kfx_bytes =
         std::fs::read(kfx_path).with_context(|| format!("read {}", kfx_path.display()))?;
@@ -19,6 +20,9 @@ pub fn replace_cover(kfx_path: &Path, new_image: &[u8]) -> Result<String> {
 /// Rebuild the KFX at `kfx_path` by re-converting `epub_path` (which must
 /// already declare a cover). Used to give a cover to a cover-less bokai-produced
 /// KFX (an EPUB import whose source had no cover): [`super::epub_cover::insert_cover`]
+/// adds the cover to the EPUB, then this reconverts so the KFX gains a real
+/// cover section via bokai's proven EPUB→KFX exporter — cheaper in risk than
+/// splicing a cover resource into an existing container.
 pub fn reconvert_from_epub(
     epub_path: &Path,
     kfx_path: &Path,

@@ -65,16 +65,21 @@ pub struct ElementStart {
     pub has_block_children: bool,
     /// `layout` symbol for a bordered `type: container` — the block-progression
     /// axis of its children, keyed to the box's own (inheritance-resolved)
+    /// writing mode: `horizontal` for vertical text (縦書き), `vertical` for
+    /// horizontal-tb.
     pub container_layout: Option<u64>,
     /// CSS declarations converted from the content element's own outer
+    /// fields (as opposed to its named `$style` entity) — writing-mode
+    /// resets, per-image sizing, etc.
     pub inline_style: Vec<(String, String)>,
     /// Whether the element declares `render: inline` (KFX `$601 = $283`) —
     /// an inline-flow replaced element (glyph image). Populated during
     /// import; inline images never get a block wrapper.
     pub render_inline: bool,
-    /// Whether the KFX content type is `$271 image`. Populated during
+    /// Whether the KFX content type is `$271 image`.
     pub is_image: bool,
     /// `$761 layout_hints` carried on the content element's own fields
+    /// ("heading" / "figure" / "caption").
     pub layout_hints: Vec<String>,
     /// `$790 yj.semantics.heading_level` from the element's own fields.
     pub heading_level: Option<String>,
@@ -93,6 +98,7 @@ pub struct ElementStart {
     /// collapses into it. Empty for every other element.
     pub column_format: Vec<ColumnFormat>,
     /// `$104 list_start_offset` — the ordinal this list, or this item, counts
+    /// from.
     pub list_start: Option<u32>,
 }
 
@@ -191,6 +197,8 @@ pub struct SpanStart {
     /// `Role::RubyText` child carrying this text when the Ruby span closes.
     pub ruby_annotation: Option<String>,
     /// Per-sub-run ruby pairs from a `ruby_id_list` style_event
+    /// (import only): `(sub_offset, sub_length, annotation)` relative to the
+    /// event's own offset.
     pub ruby_pairs: Vec<(usize, usize, String)>,
 }
 

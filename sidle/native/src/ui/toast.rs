@@ -64,6 +64,7 @@ fn block_height(renderer: &TextRenderer, message: &str) -> u32 {
 }
 
 /// Center `message` as a block inside the banner, one row per `\n`-delimited
+/// line, each row centered on its own width.
 fn draw_message_block(
     fb: &mut Framebuffer,
     renderer: &mut TextRenderer,
@@ -86,6 +87,7 @@ fn draw_message_block(
 }
 
 /// Live download overlay: a `title` line, a `progress` line
+/// (`transferred / total`), and a white Cancel button below them.
 pub fn draw_download(
     fb: &mut Framebuffer,
     renderer: &mut TextRenderer,
@@ -134,7 +136,7 @@ pub fn draw_download(
     (banner_rect, cancel_rect)
 }
 
-/// Terminal state of the live download overlay. Reuses [`draw_download`]'s
+/// Terminal state of the live download overlay.
 pub fn draw_download_done(
     fb: &mut Framebuffer,
     renderer: &mut TextRenderer,
@@ -213,7 +215,7 @@ pub fn draw_progress_stop(
     (banner, stop_rect)
 }
 
-/// The banner both progress variants share: title, count, bar. The bar hangs
+/// The banner both progress variants share: title, count, bar.
 fn progress_body(
     fb: &mut Framebuffer,
     renderer: &mut TextRenderer,

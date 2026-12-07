@@ -1,6 +1,4 @@
 //! EPUB 3 nav TOC handling across EPUB→KFX and back.
-//!
-//! Three failure modes seen on real retail EPUBs:
 
 use std::io::{Cursor, Write};
 
@@ -133,6 +131,7 @@ fn nav_doc_wins_over_degenerate_ncx() {
 #[test]
 fn nested_nav_anchors_survive_the_epub_kfx_epub_round_trip() {
     // A single chapter with three scene headings, and a nested nav that targets
+    // each.
     let opf = br#"<?xml version="1.0" encoding="utf-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="bookid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">

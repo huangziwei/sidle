@@ -304,6 +304,9 @@ mod tests {
             assert!(found.is_empty(), "{label}: {body} is legal, got {found:?}");
         }
         // Where EPUB 2 puts `alt` in the grammar, EPUB 3 makes it optional there
+        // and requires it from `30/mod/html5/assertions.sch` instead — a
+        // reminder that a grammar-only port would lose rules moving to
+        // Schematron between versions, not just gain them.
         assert!(
             errors(&mut arena, start, &doc(r#"<p><img src="i.png"/></p>"#)).is_empty(),
             "in EPUB 3 a missing alt is a Schematron rule, not a grammar one"

@@ -99,6 +99,7 @@ fn walk_element_ids(
 /// Layout hints + heading level from a named `$157 style` entity, resolved out
 /// of `book.by_type[$157]` (see
 /// [`style_fields_layout_hints`](super::yj_properties::style_fields_layout_hints)
+/// for the field semantics).
 pub fn style_layout_hints_for(style_name: &str, book: &BookData) -> (Vec<String>, Option<String>) {
     let Some(styles) = book.by_type.get(&(KfxSymbol::Style as u64)) else {
         return (Vec::new(), None);
@@ -167,6 +168,7 @@ pub fn resolve_content_text(value: &IonValue, book: &BookData) -> String {
 
 /// Recursively walk a storyline fragment. Every struct that carries a
 /// `$155 id` and a `$145 content` reference contributes `eid → base text`;
+/// `$146 content_list` children are recursed into.
 pub fn collect_eid_text(
     value: &IonValue,
     source: &impl ContentSource,

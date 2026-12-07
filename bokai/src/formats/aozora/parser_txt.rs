@@ -183,7 +183,7 @@ struct BodyState {
     /// that carries no rendering (see [`block_style_class`]) — it still occupies
     /// a slot so that its `終わり` pops the right entry.
     block_styles: Vec<Option<&'static str>>,
-    /// State of the currently-open `罫囲み` (ruled box). `None` when not inside
+    /// State of the currently-open `罫囲み` (ruled box).
     box_first: Option<bool>,
     heading_id: u32,
     toc: Vec<TocEntry>,
@@ -234,6 +234,7 @@ static BLOCK_START_RE: LazyLock<Regex> = LazyLock::new(|| {
 static BLOCK_END_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"［＃ここで(横組み|ゴシック体|斜体|[^］]*囲み)終わり］").unwrap());
 /// `字詰め` (characters-per-line) block markers, e.g. `［＃ここから３５字詰め］`
+/// / `［＃ここで字詰め終わり］`.
 static JIZUME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"［＃ここから[０-９0-9]+字詰め］|［＃ここで字詰め終わり］").unwrap()
 });
@@ -451,7 +452,7 @@ fn process_line_inner(raw_in: &str, state: &mut BodyState) -> PendingClose {
     }
     raw = INDENT_SINGLE_PREFIX_RE.replace_all(&raw, "").to_string();
 
-    // Postfix heading form: `TEXT［＃「TEXT」は<大|中|小>見出し］`. Detect
+    // Postfix heading form: `TEXT［＃「TEXT」は<大|中|小>見出し］`.
     if let Some(caps) = POSTFIX_HEADING_RE.captures(&raw) {
         let m = caps.get(0).unwrap();
         let target = caps.get(1).unwrap().as_str().to_string();
@@ -480,7 +481,9 @@ fn process_line_inner(raw_in: &str, state: &mut BodyState) -> PendingClose {
         }
         // Postfix annotation present but the preceding text doesn't match
         // the quoted target verbatim (rare — usually means the heading text
-        // contains other markup we'd need to process first). Fall through;
+        // contains other markup we'd need to process first). Fall through to the
+        // inline strip in `convert_aozora_line`, which drops the marker and renders
+        // the heading as a paragraph.
     }
 
     // Inside a `罫囲み` box: append this line to the open box `<p>`, joining
@@ -531,6 +534,7 @@ fn plain_text_for_heading(s: &str) -> String {
 
 // =========================================================================
 // Inline annotation processing (convertAozoraLine)
+// =========================================================================
 
 /// Convert one line of Aozora source to inline XHTML: ruby, gaiji, images and
 /// the inline annotations. Exposed for the parts of a document that are not
@@ -540,7 +544,7 @@ pub fn convert_line(line: &str, images: &mut Vec<String>) -> String {
 }
 
 fn convert_aozora_line(line: &str, images: &mut Vec<String>) -> String {
-    // Per-line fast paths. Most lines in a typical Aozora book have *no*
+    // Per-line fast paths.
     let has_anno = line.contains('［');
     let has_ruby = line.contains('《');
     let has_gaiji = line.contains('※');
@@ -580,7 +584,7 @@ fn convert_aozora_line(line: &str, images: &mut Vec<String>) -> String {
     }
 
     if has_anno {
-        // Editorial notes come out before anything reads a range. They record
+        // Editorial notes come out before anything reads a range.
         s = re_replace_str_cow(&EDITORIAL_NOTE_RE, s, "");
 
         // --- Block-form paired annotations ---
@@ -654,7 +658,7 @@ fn convert_aozora_line(line: &str, images: &mut Vec<String>) -> String {
             }
         }
 
-        // 割り注 — a two-line note set inline. The marker states the *setting*;
+        // 割り注 — a two-line note set inline.
         static WARICHU_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"［＃割り注］([^［]*)［＃割り注終わり］").unwrap());
         s = re_replace_cow(&WARICHU_RE, s, |caps| {
@@ -670,6 +674,7 @@ fn convert_aozora_line(line: &str, images: &mut Vec<String>) -> String {
         s = re_replace_str_cow(&HEADING_REF_RE, s, "");
 
         // 地付き / 地からN字上げ — a signature (e.g. 坂口安吾) set to the bottom
+        // (inline-end) of its column.
         static JIAGE_RE: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"［＃地から[０-９0-9]+字上げ］(.*)$").unwrap());
         s = re_replace_cow(&JIAGE_RE, s, |caps| {
@@ -778,6 +783,7 @@ fn apply_ruby(s: Cow<'_, str>) -> Cow<'_, str> {
 }
 
 /// Record a reading on the element that would have been its ruby base, by
+/// adding it to the image's `alt`.
 fn fold_reading_into_alt(base: &str, reading: &str) -> String {
     let Some(alt_start) = base.find(r#" alt=""#).map(|i| i + r#" alt=""#.len()) else {
         return base.to_string();
@@ -998,6 +1004,9 @@ fn apply_postfix_annotations(s: &str) -> String {
         // Remove the annotation.
         out.replace_range(start..end, "");
         // Walk backward in the truncated buffer for the immediately-preceding
+        // occurrence of `target` (plain text — may incidentally match inside
+        // an HTML attribute value, but the HTML tool ships with the same
+        // limitation and we preserve byte-level parity).
         let head = &out[..start];
         if let Some(target_idx) = head.rfind(&target) {
             let replacement = format!("<{}>{}</{}>", open_inner, target, close_name);
@@ -1233,7 +1242,7 @@ mod tests {
 
     #[test]
     fn yokogumi_stays_in_the_vertical_flow() {
-        // The marker records that the 底本 set the run horizontally. Carrying
+        // The marker records that the 底本 set the run horizontally.
         let src = "T\nA\n\n-------\n式は［＃横組み］犯人＋Ｘ［＃横組み終わり］だ\n［＃ここから横組み］\n段落［＃ここで横組み終わり］\n後\n";
         let doc = parse_txt(src);
         let body = &doc.body_xhtml;
@@ -1265,6 +1274,7 @@ mod tests {
     #[test]
     fn keigakomi_block_is_one_paragraph_with_breaks() {
         // A 罫囲み (ruled box) block is ONE `<p>` whose lines are joined by
+        // `<br/>` — a single bordered text block.
         let src = "T\nA\n\n-------\n前\n［＃ここから罫囲み］\n一行目\n二行目\n三行目\n［＃ここで罫囲み終わり］\n後\n";
         let doc = parse_txt(src);
         let body = &doc.body_xhtml;

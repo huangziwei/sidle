@@ -191,6 +191,7 @@ fn find_tile(mount: &Path, id: &str) -> Option<String> {
 }
 
 /// An id is a directory name that has to serve as a path segment on a FAT
+/// mount, in a URL, and in a mount-relative key.
 fn validate_id(id: &str) -> Result<()> {
     if id.is_empty() || id == "." || id == ".." {
         bail!("an app id is a directory name under extensions/, and {id:?} is not one");

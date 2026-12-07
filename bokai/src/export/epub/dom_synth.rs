@@ -95,6 +95,9 @@ pub fn emit_chapter(ir: &Chapter, opts: &ChapterEmit<'_>, assets: &mut HashSet<S
     merge_sole_container_into_body(&mut dom, body_id, &mut classes, &mut styles, &mut hints);
 
     // Same pass order as calibre's pipeline (`build_output`): links are
+    // already resolved (walk-time), then consolidate → list normalization →
+    // EOL → (styles were pruned/promoted book-wide upstream) → attribute
+    // finalization → document assembly.
     dom::consolidate_part(&mut dom, &classes, &styles, &hints);
     dom::normalize_lists_dom(&mut dom);
     dom::replace_eol_with_br_dom(&mut dom);
@@ -293,7 +296,7 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Carry the node's `epub:type` onto its element. It is what a reader
+    /// Carry the node's `epub:type` onto its element.
     fn stamp_epub_type(&mut self, id: IrNodeId, el: dom::NodeId) {
         let Some(epub_type) = self.ir.semantics.epub_type(id).map(str::to_string) else {
             return;
@@ -336,6 +339,8 @@ impl Builder<'_, '_> {
     }
 
     /// Carry the node's source element id onto its DOM element, so a renderer
+    /// can resolve an `(element, offset)` handle by querying `[data-eid]` and
+    /// walking text from there.
     fn stamp_source_element(&mut self, id: IrNodeId, el: dom::NodeId) {
         if self.opts.source_elements == SourceElements::Omit {
             return;
@@ -423,6 +428,9 @@ impl Builder<'_, '_> {
                 let span = self.dom.sub_element(parent, "span");
                 if self.ir.semantics.render_inline(id) {
                     // A demoted `render: inline` block keeps the block
+                    // attribute channels (id at walk time, class/style via
+                    // the pending maps) — calibre's demotion retags the
+                    // div but leaves its attribute plumbing alone.
                     self.stamp_source_element(id, span);
                     self.stamp_id(id, span);
                     self.stamp_epub_type(id, span);
@@ -454,6 +462,8 @@ impl Builder<'_, '_> {
                 self.stamp_epub_type(id, el);
                 self.attach_block_style(id, el);
                 // A spanning cell keeps its geometry: dropping the attribute
+                // shifts every following cell in the row into the wrong
+                // column, which no amount of styling recovers.
                 match tag {
                     "td" | "th" => {
                         if let Some(n) = self.ir.semantics.col_span(id) {
@@ -505,6 +515,8 @@ impl Builder<'_, '_> {
     /// Tag for a block-level role, pre-consolidation. KFX block containers
     /// (including headings, figures, captions, quotes, and note asides — the
     /// calibre's EPUB-2.0-gated promotions) all emit `<div>`;
+    /// [`dom::consolidate_part`] renames leaf-text divs to `<p>` and
+    /// promotes hinted headings to `<h<N>>`.
     fn block_tag(&self, role: Role) -> &'static str {
         match role {
             Role::OrderedList => "ol",
@@ -530,6 +542,7 @@ impl Builder<'_, '_> {
     }
 }
 /// Sanitize a source style name into a valid CSS class name (and matching HTML
+/// `class` attribute).
 pub fn safe_class_name(name: &str) -> String {
     let mut out: String = name
         .chars()
@@ -556,7 +569,7 @@ pub fn safe_class_name(name: &str) -> String {
 
 /// Drop declarations whose value matches the CSS spec default (a no-op both
 /// in the stylesheet and inline). Mirrors calibre's `simplify_styles` at the
-/// high-impact level:
+/// high-impact level.
 pub fn prune_default_decls(decl: &mut CssDecl) {
     decl.items.retain(|(k, v)| !is_default_decl(k, v));
 }
@@ -613,7 +626,7 @@ pub struct StylesheetDoc {
     pub fixed_layout: bool,
     /// Doc-level CSS writing mode (`horizontal-tb` emits no body rule).
     pub writing_mode: String,
-    /// Named rules: (raw source style name, declarations). Emitted sorted by
+    /// Named rules: (raw source style name, declarations).
     pub named_rules: Vec<(String, CssDecl)>,
     /// State-conditional rules: (raw source style name, pseudo-class,
     /// declarations). Emitted as `.name:pseudo { … }` after the base rule of
@@ -644,6 +657,7 @@ impl StylesheetDoc {
         }
 
         // One pass over every style name that has anything to say, base rule
+        // or state rule.
         let mut names: Vec<&str> = self
             .named_rules
             .iter()

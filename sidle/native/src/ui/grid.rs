@@ -214,6 +214,8 @@ pub fn outline_cell(fb: &mut Framebuffer, cell_x: i32, cell_y: i32, cell_h: u32,
 }
 
 /// Paint the "armed" cue on a held book cell once the hold crosses the long-press
+/// threshold: a solid dark badge with a light download glyph, centered on the
+/// cover region.
 pub fn draw_arm_cue(fb: &mut Framebuffer, cell_x: i32, cell_y: i32, cell_h: u32) {
     if cell_x < 0 || cell_y < 0 {
         return;
@@ -353,6 +355,7 @@ pub fn draw_x(fb: &mut Framebuffer, cx: i32, cy: i32, size: i32, shade: u8) {
 }
 
 /// Draw a **sync** glyph — two arced arrows chasing round a circle (the refresh
+/// pair) — centered at `(cx, cy)` with ring radius `r`.
 pub fn draw_sync_glyph(fb: &mut Framebuffer, cx: i32, cy: i32, r: i32, shade: u8) {
     const T: i32 = 5;
     let rf = r as f32;
@@ -542,6 +545,9 @@ fn draw_cover_tile(
 }
 
 /// Render a standalone book tile: the cover (aspect-fit, full-width, no frame)
+/// above a name band carrying the book title — the same layout as a series tile
+/// minus the stack bars and count badge, so books and collections line up in
+/// the grid.
 pub fn draw_book_cell(
     fb: &mut Framebuffer,
     renderer: &mut TextRenderer,
@@ -555,6 +561,10 @@ pub fn draw_book_cell(
 }
 
 /// Render a series-collection tile: the shared cover tile (see
+/// [`draw_cover_tile`]) with the series name in the band, plus two **book-edge
+/// bars** stacked just above the cover (narrower as they recede, lighter the
+/// further back — a "stack of volumes" hint) and a solid dark **count badge**
+/// (light number = available-to-download members) at the cover's bottom-left.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_series_cell(
     fb: &mut Framebuffer,

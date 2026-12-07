@@ -42,10 +42,13 @@ pub struct SyncCollection {
     pub recursive: bool,
     #[serde(default)]
     pub update: UpdatePolicy,
-    /// Delete the backed-up files off the Kindle once the push succeeded. For
+    /// Delete the backed-up files off the Kindle once the push succeeded.
     #[serde(default)]
     pub clear_device: bool,
     /// Filenames deleted off the Kindle after a successful push but never
+    /// uploaded — the firmware's `wininfo_screenshot_*.txt` companions, which
+    /// are worth clearing with the screenshot they describe and worth nothing
+    /// in the library.
     #[serde(default)]
     pub purge: Vec<String>,
 }
@@ -130,6 +133,7 @@ impl SyncCollections {
     }
 
     /// Read the library's config, falling back to [`defaults`](Self::defaults)
+    /// when the file isn't there yet.
     pub fn load(paths: &LibraryPaths) -> anyhow::Result<Self> {
         let path = paths.device_sync_config();
         let raw = match std::fs::read(&path) {
@@ -158,6 +162,7 @@ impl SyncCollections {
 }
 
 /// Case-insensitive glob over a bare filename, `*` being the only metacharacter
+/// (matching any run of characters, including none).
 pub fn glob_match(pattern: &str, name: &str) -> bool {
     let pat: Vec<char> = pattern.to_lowercase().chars().collect();
     let text: Vec<char> = name.to_lowercase().chars().collect();
@@ -451,6 +456,8 @@ mod tests {
     /// Renaming a collection carries what it already synced. A collection's id
     /// names a real folder in the library, and the thing it is named after — the
     /// folder on the Kindle, or just what the user calls it — is free to change;
+    /// leaving the files behind under the old name is how a library grows
+    /// directories nothing refers to.
     #[test]
     fn renaming_a_collection_carries_its_files() {
         let tmp = tempfile::tempdir().unwrap();

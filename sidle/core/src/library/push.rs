@@ -46,6 +46,8 @@ pub fn compose(
 
     let added = store.merge_annotations(&records);
     // A colour-capable device needs one on every highlight, including records
+    // already in its file — a colourless one there is stuck, since the thing it
+    // has lost is the ability to be selected and acted on.
     let repaired = if colors {
         store.fill_missing_highlight_colors(DEFAULT_COLOR)
     } else {
@@ -464,7 +466,8 @@ mod tests {
         );
     }
 
-    /// The incident this rule exists for: a colour written to a monochrome
+    /// A colour written to a monochrome Kindle is not ignored: it invalidates
+    /// the entire sidecar.
     #[test]
     fn a_monochrome_device_is_never_sent_a_colour() {
         let conn = mem_db();
@@ -500,7 +503,7 @@ mod tests {
         );
     }
 
-    /// The repair path. A colourless highlight already sitting in the device's
+    /// The repair path.
     #[test]
     fn a_colourless_highlight_already_on_the_device_is_repaired() {
         let conn = mem_db();
@@ -545,6 +548,7 @@ mod tests {
     }
 
     /// The mirror of the monochrome rule, and the second half of getting colour
+    /// right: a colour-capable device wants a colour on *every* highlight.
     #[test]
     fn a_colour_device_gets_a_colour_on_every_highlight() {
         let conn = mem_db();
@@ -665,6 +669,7 @@ mod tests {
     }
 
     /// The book the device read most recently is the one the user was just
+    /// highlighting in, so it is the one that most needs writing.
     #[test]
     fn the_book_the_device_read_last_is_written_like_any_other() {
         let conn = mem_db();
@@ -778,6 +783,7 @@ mod tests {
     }
 
     /// A highlight's capture date is the device's, and has to survive the trip
+    /// through the library back onto another device.
     #[test]
     fn the_devices_capture_date_survives_import_and_push() {
         use crate::library::ingest;
@@ -823,6 +829,7 @@ mod tests {
     }
 
     /// A mark made in Sidle, pushed to a device and read back off it, must stay
+    /// one row.
     #[test]
     fn a_native_bookmark_survives_a_round_trip_as_one_row() {
         use crate::library::ingest;

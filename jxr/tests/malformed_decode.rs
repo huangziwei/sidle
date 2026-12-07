@@ -69,6 +69,9 @@ malformed_fixture!(
 );
 
 // Degenerate windowing: 679123969×1 px with margins that don't pad to the MB
+// grid → mb_height truncates to 0, zeroing the decode-budget product, while a
+// grid of one column Vec per mb_width would take ~1 GB of empty Vec headers
+// from a 702-byte stream.
 malformed_fixture!(
     zero_mb_rows_column_bomb,
     "zero_mb_rows_column_bomb.jxr",

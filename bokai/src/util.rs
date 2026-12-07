@@ -372,7 +372,7 @@ pub fn detect_media_format(path: &str, data: &[u8]) -> MediaFormat {
 
 /// Strip invisible formatting characters used in ebooks.
 ///
-/// Removes:
+/// Removes U+00AD SOFT HYPHEN and U+200B ZERO WIDTH SPACE.
 pub fn strip_ebook_chars(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

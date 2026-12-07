@@ -159,12 +159,13 @@ impl LibraryPaths {
     }
 
     /// Thumbnail sidecar: the small color JPEG derived from the cover at import
+    /// time and served to the Kindle picker (`/cover/{id}?thumb=1`).
     pub fn cover_thumb(&self, sha: &str) -> PathBuf {
         self.book_dir(sha).join("cover.thumb.jpg")
     }
 
     /// Library-wide marker recording the thumbnail format version the boot
-    /// backfill last produced. Lets a format change (e.g. grayscale → color)
+    /// backfill last produced.
     pub fn cover_thumb_format(&self) -> PathBuf {
         self.root.join("cover-thumb.fmt")
     }
@@ -240,6 +241,8 @@ impl LibraryPaths {
     }
 
     // ── Notebooks (Scribe handwriting) ──────────────────────────────────────
+    // Layout: `notebooks/<uuid>/{nbk, cover.png, pages/page-<n>.svg}`, keyed by
+    // the device `.notebooks/<uuid>` dir name.
 
     /// Per-notebook directory: raw `nbk` backup + cover + cached page SVGs.
     pub fn notebook_dir(&self, uuid: &str) -> PathBuf {
@@ -280,6 +283,8 @@ impl LibraryPaths {
     }
 
     // ── Misc device backup (the configured sync collections) ──────────────────
+    // Layout: `device-backup/<serial>/<collection-id>/…`, the files a Sync pulls
+    // off a Kindle, one subdir per collection in `device-sync.json`.
 
     /// Root holding every device's misc backup, one `<serial>/` subdir each.
     pub fn device_backup_dir(&self) -> PathBuf {
@@ -301,11 +306,15 @@ impl LibraryPaths {
     }
 
     /// Which device folders a Sync brings across, as edited in the app's
+    /// settings.
     pub fn device_sync_config(&self) -> PathBuf {
         self.root.join("device-sync.json")
     }
 
     // ── Handwritten ink on a sideloaded doc (PDOC) ──────────────────────────
+    // Layout: `books/<sha>/ink/<asin>/{nbk, <container>.overlay.svg,
+    // <container>.plain.svg}` — the raw nbk backup plus the per-page renders,
+    // keyed by the ink notebook's page-container id.
 
     /// Per-book ink directory for one ink notebook (one `asin`).
     pub fn book_ink_dir(&self, sha: &str, asin: &str) -> PathBuf {

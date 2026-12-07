@@ -92,6 +92,7 @@ impl TextRenderer {
     }
 
     /// Word-wrap `text` to fit `max_width` per line, then clamp to at most
+    /// `max_lines`, ellipsizing the dropped tail.
     pub fn wrap_and_clamp(&mut self, text: &str, max_width: u32, max_lines: usize) -> Vec<String> {
         self.wrap_and_clamp_in(font::Script::Unknown, text, max_width, max_lines)
     }

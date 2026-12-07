@@ -158,6 +158,8 @@ fn workspace_root() -> Result<PathBuf> {
 }
 
 /// Spawn the daemon fully detached so it outlives its launcher: a new session
+/// (`setsid`) drops the controlling terminal and puts it in its own process
+/// group, and stdio goes to `<root>/server.log`.
 pub fn spawn_detached(bin: &Path, paths: &LibraryPaths, port: u16) -> Result<Child> {
     let log = std::fs::OpenOptions::new()
         .create(true)

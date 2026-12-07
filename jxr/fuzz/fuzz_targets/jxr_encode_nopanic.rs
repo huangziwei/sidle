@@ -1,4 +1,5 @@
 //! Encoder no-panic fuzz target: arbitrary — frequently INVALID — plane
+//! shapes and option values.
 
 #![no_main]
 

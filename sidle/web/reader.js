@@ -634,6 +634,8 @@ function onDocClick(e, doc) {
       return;
     }
     // External link (http/https/mailto) → hand to the OS default browser/mail
+    // client instead of letting the iframe navigate to it, which would render
+    // the page inside the reader.
     if (isExternalHref(href)) {
       e.preventDefault();
       openExternalHref(href);
@@ -656,6 +658,7 @@ function onDocClick(e, doc) {
 }
 
 // Classify an in-content href as external (handed to the OS browser) vs internal
+// (resolved within the book).
 function isExternalHref(href) {
   if (!href || href.startsWith("#")) return false;
   let url;
@@ -3264,6 +3267,7 @@ function setPdfCover(on) {
 }
 
 // Butt the two facing pages together with no gutter (manga cross-page spreads)
+// vs the default gutter (scanned text PDFs).
 function setPdfMerge(on) {
   pdfStyle.merge = !!on;
   savePdfStyle();
@@ -4112,6 +4116,10 @@ function wire() {
   };
   window.addEventListener("resize", scheduleReaderResize);
   // A side panel (TOC / annotations / search) opening or closing resizes the stage
+  // WITHOUT a window `resize`, so the fixed-layout overlay would keep stale coords
+  // and drift off the re-centered spread (the ink layer is a child of the page
+  // wrapper and reflows for free; the reflowable paginator has its own internal
+  // ResizeObserver).
   if (stageEl && typeof ResizeObserver !== "undefined")
     new ResizeObserver(scheduleReaderResize).observe(stageEl);
   // Click anywhere in the app chrome (outside a popover) dismisses it; clicks inside

@@ -31,6 +31,7 @@ pub enum NotebookOutcome {
 }
 
 /// Import a single Scribe notebook into the library from a source `nbk` file
+/// (optionally with a device cover thumbnail).
 pub fn import_notebook(
     conn: &Connection,
     paths: &LibraryPaths,
@@ -54,7 +55,7 @@ pub fn import_notebook(
         && existing.nbk_sha256.as_deref() == Some(sha.as_str())
         && paths.notebook_page_svg(uuid, 0).exists()
     {
-        // Unchanged content — no re-extraction. Still backfill metadata a legacy
+        // Unchanged content — no re-extraction.
         db::backfill_notebook_updated_at(conn, uuid, updated_at)?;
         db::backfill_notebook_default_title(conn, uuid, updated_at)?;
         let refreshed = db::get_notebook_by_uuid(conn, uuid)?.unwrap_or(existing);
@@ -131,6 +132,8 @@ pub fn import_notebook_bytes(
 }
 
 /// Render a stored notebook to a single multi-page PDF — one page per cached
+/// page SVG, read from the import-time render cache so we never re-parse the
+/// `nbk`.
 pub fn export_notebook_pdf(paths: &LibraryPaths, uuid: &str, page_count: usize) -> Result<Vec<u8>> {
     if page_count == 0 {
         anyhow::bail!("notebook has no pages");

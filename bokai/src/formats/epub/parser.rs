@@ -611,6 +611,15 @@ pub fn parse_opf(content: &str) -> io::Result<OpfData> {
         .and_then(|id| identifiers_by_id.get(&id).cloned())
         .or_else(|| Some(metadata.identifier.clone()).filter(|s| !s.is_empty()));
 
+    // A package identified only by an ASIN keeps it as its identifier too.
+    if metadata.identifier.is_empty() {
+        metadata.identifier = unique_identifier
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| metadata.asin.clone())
+            .unwrap_or_default();
+    }
+
     Ok(OpfData {
         metadata,
         version,
@@ -1549,6 +1558,49 @@ mod tests {
 
         assert_eq!(result.spine_ids, vec!["chapter1"]);
         assert_eq!(result.ncx_href, Some("toc.ncx".to_string()));
+    }
+
+    #[test]
+    fn an_asin_that_is_the_only_identifier_is_the_identifier() {
+        let opf = |ids: &str| {
+            format!(
+                r#"<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="ASIN">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:title>t</dc:title>{ids}
+  </metadata>
+  <manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="c1"/></spine>
+</package>"#
+            )
+        };
+
+        let by_id = parse_opf(&opf(
+            r#"<dc:identifier id="ASIN">B00EXAMPL3</dc:identifier>"#,
+        ))
+        .unwrap()
+        .metadata;
+        assert_eq!(by_id.identifier, "B00EXAMPL3");
+        assert_eq!(by_id.asin.as_deref(), Some("B00EXAMPL3"));
+
+        let by_scheme = parse_opf(&opf(
+            r#"<dc:identifier opf:scheme="MOBI-ASIN">B000000001</dc:identifier>"#,
+        ))
+        .unwrap()
+        .metadata;
+        assert_eq!(by_scheme.identifier, "B000000001");
+        assert_eq!(by_scheme.asin.as_deref(), Some("B000000001"));
+
+        let with_other = parse_opf(&opf(
+            r#"<dc:identifier id="ASIN">B00EXAMPL3</dc:identifier><dc:identifier>urn:uuid:5e2a</dc:identifier>"#,
+        ))
+        .unwrap()
+        .metadata;
+        assert_eq!(with_other.identifier, "urn:uuid:5e2a");
+        assert_eq!(with_other.asin.as_deref(), Some("B00EXAMPL3"));
+
+        let none = parse_opf(&opf("")).unwrap().metadata;
+        assert_eq!(none.identifier, "");
+        assert_eq!(none.asin, None);
     }
 
     #[test]

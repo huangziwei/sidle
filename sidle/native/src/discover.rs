@@ -79,7 +79,7 @@ pub fn candidates(ip: Ipv4Addr, mask: Ipv4Addr) -> Vec<Ipv4Addr> {
 
 /// Which of `hosts` accept a TCP connection on `port`, in the order given.
 ///
-/// [`SWEEP_THREADS`] threads share one cursor over `hosts`.
+/// `SWEEP_THREADS` threads share one cursor over `hosts`.
 pub fn open_hosts(hosts: &[Ipv4Addr], port: u16) -> Vec<Ipv4Addr> {
     let next = AtomicUsize::new(0);
     let found: Mutex<Vec<usize>> = Mutex::new(Vec::new());

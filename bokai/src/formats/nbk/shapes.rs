@@ -84,6 +84,9 @@ pub fn render_kvg_svg(fields: &[(u64, IonValue)], ids: &ShapeIds) -> Option<Stri
     }
 
     // Position with a plain <g> (translate + scale), NOT a nested <svg viewBox>:
+    // an `<svg>` clips to its viewport, which would lop off the part of a shape
+    // that legitimately extends past its bounding box — e.g. an arrowhead prong
+    // pokes a few units above the box.
     let sx = if view_w != 0.0 { w / view_w } else { 1.0 };
     let sy = if view_h != 0.0 { h / view_h } else { 1.0 };
     let mut transform = format!("translate({} {})", num_str(left), num_str(top));

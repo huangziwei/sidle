@@ -1,6 +1,6 @@
 //! Filter & sort overlay — the strip's entry point.
 //!
-//! Two blocking sub-loops in the `ui/sortmenu.rs` / `ui/diag.rs` mold:
+//! Two blocking sub-loops in the `ui/sortmenu.rs` / `ui/diag.rs` mold.
 
 use crate::api::Book;
 use crate::eink::buttons::PageButton;
@@ -18,6 +18,7 @@ use crate::ui::text::TextRenderer;
 const STRIP_H: u32 = 120;
 const MARGIN_X: u32 = 60;
 /// Fixed-width left zones in the filter-menu and value-picker strips, each this
+/// wide: the leave action (Done / Back) then a Clear action.
 const ZONE_W: u32 = 200;
 /// The floor a tap target never falls below, an ordinary rule, and the gap a
 /// separator leaves at each end of the strip.
@@ -83,6 +84,7 @@ fn draw_title(fb: &mut Framebuffer, renderer: &mut TextRenderer, lh: u32, title:
 
 // ===========================================================================
 // Menu (facet rows + Sort row + Done / Clear all)
+// ===========================================================================
 
 enum MenuTap {
     Facet(Facet),
@@ -246,6 +248,7 @@ pub fn run(
 
 // ===========================================================================
 // Value picker (paged checklist for one facet)
+// ===========================================================================
 
 enum PickTap {
     Toggle(usize), // index into `options`
@@ -413,7 +416,7 @@ fn redraw_pick_row(
     Ok(())
 }
 
-/// Paged checklist for one facet. Mutates `filters` in place. The option list +
+/// Paged checklist for one facet. Mutates `filters` in place.
 fn value_picker(
     fb: &mut Framebuffer,
     input: &mut Input,

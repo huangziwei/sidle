@@ -124,6 +124,7 @@ mod tests {
     use crate::library::device::mass_storage::transport::MassStorageTransport;
 
     // Drives the device scan/pull through the mass-storage transport (MTP can't
+    // be unit-tested without a device).
     #[test]
     fn scans_and_pulls_standalone_notebooks() {
         let uuid = "da85e6f7-9672-2e2b-ef94-e57fc3502e45";

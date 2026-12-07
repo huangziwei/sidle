@@ -17,7 +17,7 @@ pub const THUMB_H: u32 = 520;
 /// the payload to ~30–50KB.
 const THUMB_QUALITY: u8 = 80;
 
-/// On-disk thumbnail format generation. Bump whenever [`make_thumbnail`]'s
+/// On-disk thumbnail format generation.
 pub const THUMB_FORMAT_VERSION: u32 = 2;
 
 /// Decode a cover image, downscale to fit [`THUMB_W`]×[`THUMB_H`], and re-encode
@@ -50,6 +50,9 @@ pub fn ensure_thumbnail(paths: &LibraryPaths, sha: &str, cover_path: &Path) -> R
 }
 
 /// As [`ensure_thumbnail`], but `force` rebuilds even when the existing
+/// thumbnail looks mtime-fresh — used by the backfill to reconvert thumbnails
+/// after a format change the mtime check can't detect (see
+/// [`THUMB_FORMAT_VERSION`]).
 fn ensure_thumbnail_inner(
     paths: &LibraryPaths,
     sha: &str,

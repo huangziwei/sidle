@@ -638,8 +638,11 @@ fn rekey_one(conn: &Connection, book: &BookRow) -> Result<String> {
         .with_context(|| format!("parse {}", path.display()))?;
 
     // Without a publication identifier, the book's `sha256` keys the file.
-    let new_key =
-        resolve_export_asin(kfx.metadata()).unwrap_or_else(|| generate_content_id(&book.sha256));
+    let new_key = if kfx.metadata().identifier.is_empty() {
+        generate_content_id(&book.sha256)
+    } else {
+        resolve_export_asin(kfx.metadata())
+    };
     let old_key = book.asin.as_deref().unwrap_or_default().to_string();
     if new_key == old_key {
         return Ok(new_key);

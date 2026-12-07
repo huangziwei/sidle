@@ -2692,6 +2692,7 @@ fn truncate_text(text: &str, max_chars: usize) -> String {
 
 // =========================================================================
 // PDF → KFX dispatch (called from `convert` when input is .pdf → .kfx)
+// =========================================================================
 
 #[cfg(feature = "pdf")]
 fn convert_pdf_to_kfx(
@@ -2846,6 +2847,7 @@ fn pdf_file_stem(path: &str) -> String {
 
 // =========================================================================
 // Aozora dispatch (called from `convert` when input is .zip → .epub)
+// =========================================================================
 
 #[cfg(feature = "aozora")]
 fn aozora_dispatch(

@@ -55,6 +55,8 @@ where
 }
 
 /// Word-wrap `text` to `max_width`, then clamp to at most `max_lines`
+/// lines — appending `…` to the last kept line whenever content was
+/// dropped.
 pub fn wrap_and_clamp<F>(
     text: &str,
     max_width: u32,

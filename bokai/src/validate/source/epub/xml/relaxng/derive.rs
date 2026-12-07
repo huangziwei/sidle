@@ -101,6 +101,9 @@ impl<'a> Validator<'a> {
                     let next = self.att_deriv(current, ans, alocal, &attr.value);
                     if self.arena.is(next, &Pattern::NotAllowed) {
                         // An attribute the grammar declares here but whose value
+                        // its datatype rejects is a different defect from one
+                        // that is not permitted at all, and listing the accepted
+                        // attribute *names* would be no help for the former.
                         let by_name = self.att_name_deriv(current, ans, alocal);
                         match self.arena.is(by_name, &Pattern::NotAllowed) {
                             true => self.fail(
@@ -150,7 +153,7 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// Record a violation, unless one is already pending for this subtree. Given
+    /// Record a violation, unless one is already pending for this subtree.
     fn fail(&mut self, node: NodeId, message: String, context: Option<PatternId>) {
         if !self.violations.is_empty() {
             return; // the first failure explains the rest

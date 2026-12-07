@@ -613,6 +613,7 @@ fn check_required_entities(book: &BookData) -> Vec<Finding> {
 
 // ============================================================================
 // Rules 3 & 6 — reference resolution (section → storyline, element → style)
+// ============================================================================
 
 /// Defects gathered by the one walk over the rendered content graph, deduped
 /// by the name or value at fault: a style cited by 10 000 elements yields one

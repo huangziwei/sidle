@@ -27,6 +27,8 @@ pub enum CoverMode {
 /// Write `image` as the PDF's cover page, returning the edited bytes.
 ///
 /// `image` may be any raster the `image` crate decodes (JPEG/PNG/GIF/WebP/BMP);
+/// it is re-encoded to a baseline RGB JPEG so the embedded `/DeviceRGB` +
+/// `/DCTDecode` declaration is always truthful.
 pub fn set_cover_page(pdf_bytes: &[u8], image: &[u8], mode: CoverMode) -> io::Result<Vec<u8>> {
     let (jpeg, iw, ih) = crate::image::jpeg::to_baseline_rgb_jpeg(image, COVER_JPEG_QUALITY)
         .ok_or_else(|| {
@@ -127,6 +129,7 @@ fn image_xobject(jpeg: &[u8], w: u32, h: u32) -> Stream {
 }
 
 /// The content stream that paints the cover: scale the unit image square to fit
+/// the page while preserving aspect, centred (letterboxed).
 fn draw_ops(iw: u32, ih: u32, pw: f32, ph: f32) -> String {
     let (sw, sh, tx, ty) = fit(iw, ih, pw, ph);
     format!("q\n{sw:.4} 0 0 {sh:.4} {tx:.4} {ty:.4} cm\n/Im0 Do\nQ\n")

@@ -17,6 +17,11 @@ pub fn load_pdf(bytes: &[u8]) -> io::Result<Document> {
 }
 
 /// Work around a lopdf limitation: an object stream (`/ObjStm`) whose index uses
+/// NUL (`0x00`) as the number separator is dropped wholesale. lopdf parses that
+/// index with `str::split_whitespace()`, which doesn't treat NUL — a legal PDF
+/// whitespace byte (PDF 32000-1 Table 1) — as whitespace, so it reads one giant
+/// token instead of the `2·N` integers, extracts zero inner objects, and every
+/// object stored in the stream goes missing.
 fn recover_nul_object_streams(doc: &mut Document) {
     // container object id -> the compressed obj numbers lopdf failed to load.
     let mut missing: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
@@ -121,7 +126,7 @@ pub(crate) fn encode_pdf_string(s: &str) -> Object {
     Object::String(bytes, StringFormat::Hexadecimal)
 }
 
-/// Map one PDFDocEncoding byte to its Unicode char. PDFDocEncoding (PDF 32000-1
+/// Map one PDFDocEncoding byte to its Unicode char.
 fn pdfdoc_to_char(b: u8) -> char {
     match b {
         0x18 => '\u{02D8}', // breve
@@ -306,6 +311,7 @@ mod tests {
         // A decompressed ObjStm payload whose index uses NUL (0x00) as the
         // separator — the exact shape lopdf's split_whitespace silently drops.
         // Two objects: 10 -> Boolean(true) at objects-offset 0, 11 -> Integer(42)
+        // at offset 5 (in the "true 42" region that follows the index).
         let mut content: Vec<u8> = Vec::new();
         content.extend_from_slice(b"10\x000\x0011\x005"); // index pairs (10,0) (11,5)
         let first = content.len() as i64;

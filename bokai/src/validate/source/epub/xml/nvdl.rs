@@ -291,7 +291,7 @@ impl Rules {
                     };
                     self.copy(doc, node, &inner, index, parent, state);
                 }
-                // Neither keeps the element itself. Its children are dispatched
+                // Neither keeps the element itself.
                 Action::Unwrap(_) | Action::Allow(_) => {
                     let inner_mode =
                         context_mode(next_contexts, &element.name.local).unwrap_or(next_mode);
@@ -321,7 +321,7 @@ impl Rules {
     ) {
         let element = doc.element(node).expect("caller checked");
         let namespace = doc.expanded(&element.name).0.map(str::to_string);
-        // Attributes are dispatched by their own namespace in the same mode. One
+        // Attributes are dispatched by their own namespace in the same mode.
         let mode_rules = self.modes.get(frame.mode);
         let attrs: Vec<(Option<String>, String, String)> = element
             .attrs

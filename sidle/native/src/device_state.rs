@@ -6,6 +6,7 @@ use std::path::Path;
 use crate::api::SHA_INFIX_LEN;
 
 /// Read `dir` and return the sha8 prefix of every `<base>.<sha8>.kfx`
+/// file found.
 pub fn scan_downloaded_shas(dir: &Path) -> HashSet<String> {
     let mut out = HashSet::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -24,6 +25,9 @@ pub fn scan_downloaded_shas(dir: &Path) -> HashSet<String> {
 }
 
 /// Every on-device `<base>.<sha8>.kfx` filename (not the sha8 — the whole
+/// name), for the in-place update pass ([`crate::updates`]), which matches each
+/// to a library book and overwrites it under its existing name when the server
+/// has a newer revision.
 pub fn scan_downloaded_files(dir: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();

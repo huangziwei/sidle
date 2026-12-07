@@ -827,6 +827,8 @@ The current shape is `$490` `book_metadata`, holding `$491` `categorised_metadat
 
 Keys are Ion strings, not symbols. Repeated keys are meaningful: `author` appears once per author in order, and `author_pronunciation` appears positionally alongside. Sort keys for Japanese titles ride in `title_pronunciation`.
 
+`ASIN` is the key the Kindle files a book under, its *cdeKey*, with `cde_content_type` as its *cdeType*. A personal document needs one as much as a store book: Amazon's own PDOCs carry a 32-character uppercase key there, repeated as `content_id`, beside a 23-character `book_id`. The fixed-layout reader asks for the cdeKey as it renders a page, and a book without an `ASIN` ends the reader process instead of opening; the library shows no cover tile for it either.
+
 There is no series field. A book's membership in a series is not recorded anywhere in the format; only the title string hints at it.
 
 ### 13.2. Flat metadata
@@ -864,6 +866,8 @@ A reader carrying its own `YJ_symbols` **should** carry the newest revision it c
 A conforming producer **must** emit a symbol table whose declared import `max_id` matches the shared-table revision actually used, **must** assign every content element a unique element id, and **must** emit a genuine SHA-1 in the generator trailer (§3.5).
 
 A producer **must** give every content element a position (§10.2), and **must** close the position map it emits: the `{eid, pid}` list with its `{eid: 0}` entry, each section walk with its `[advance, 0]` entry at the length the section's span declares. Nothing else states where the last element ends. A producer **should** emit a position map at all: a book without one has no addressable reading positions — no Locations, no syncing, no highlights.
+
+A producer **must** give every book an `ASIN` in `kindle_title_metadata` (§13.1), deriving one when the source states no identifier, and **should not** copy a store ASIN into a converted book, which would file the conversion under the store item.
 
 A producer of a fixed-layout book **should** emit a `location_map` naming one Location per page — the first element id that page occupies, and the first entry repeated so Location 1 falls at the book's start. Every Amazon fixed-layout book carries one. Left to the 110-pid fallback (§10.3), which restarts at each section, a two-page spread section contains no boundary between its pages.
 

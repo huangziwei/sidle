@@ -35,6 +35,10 @@ pub async fn conversion_status(state: State<'_, AppState>) -> Result<Vec<JobRow>
 #[tauri::command]
 pub async fn conversion_retry(state: State<'_, AppState>, book_id: i64) -> Result<(), String> {
     // A re-convert of an already-`done` book (the "Force re-convert" action) is
+    // source→target ONLY: skip the import-time cover enrichment so the source
+    // KFX (and its `kfx_sha256`) is untouched — a re-stamp would change the
+    // on-device filename infix and break annotation-sync matching for a pushed
+    // book.
     let was_done = {
         let conn = state.db.lock().await;
         let prior = db::get_book(&conn, book_id)

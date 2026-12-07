@@ -73,6 +73,7 @@ pub struct TEntry {
     pub is_dir: bool,
     pub size: Option<u64>,
     /// On-device "Date Modified" as a naive wall-clock ISO string
+    /// (`YYYY-MM-DDTHH:MM:SS`), when the transport reports one.
     pub modified: Option<String>,
 }
 
@@ -80,11 +81,13 @@ pub struct TEntry {
 /// the child's name paired with its picked `(filename, bytes)` entries.
 pub type ChildFiles = (String, Vec<(String, Vec<u8>)>);
 
-/// On-device IO surface. Each method is logically atomic from the caller's
+/// On-device IO surface.
 pub trait Transport: Send + Sync {
     fn read(&self, path: &TPath) -> Result<Vec<u8>>;
 
     /// Like [`read`](Self::read), but reports progress as the read advances:
+    /// `on_progress(bytes_read_so_far, total_bytes)` is invoked one or more
+    /// times, ending with `bytes_read_so_far == total_bytes`.
     fn read_with_progress(&self, path: &TPath, on_progress: &dyn Fn(u64, u64)) -> Result<Vec<u8>> {
         let bytes = self.read(path)?;
         let n = bytes.len() as u64;
@@ -92,7 +95,7 @@ pub trait Transport: Send + Sync {
         Ok(bytes)
     }
 
-    /// Atomic byte-write primitive of the trait's CRUD surface. Exercised by
+    /// Atomic byte-write primitive of the trait's CRUD surface.
     #[allow(dead_code)]
     fn write_atomic(&self, path: &TPath, bytes: &[u8]) -> Result<()>;
     /// Copy a local file into the transport at `dest`. Atomic on success;
@@ -100,6 +103,8 @@ pub trait Transport: Send + Sync {
     fn copy_in_atomic(&self, src_local: &Path, dest: &TPath) -> Result<()>;
 
     /// Like [`copy_in_atomic`](Self::copy_in_atomic), but reports progress as
+    /// the write advances: `on_progress(bytes_written, total_bytes)` fires one
+    /// or more times, ending at `bytes_written == total_bytes`.
     fn copy_in_atomic_with_progress(
         &self,
         src_local: &Path,
@@ -116,6 +121,7 @@ pub trait Transport: Send + Sync {
     /// Recursively delete a directory and its contents. `Ok(false)` when the
     /// directory was already absent. Used to wipe the Kindle-created
     /// `<basename>.sdr/` sidecar (reading progress, annotations, highlights)
+    /// next to a `.kfx` on remove.
     fn delete_dir(&self, path: &TPath) -> Result<bool>;
     /// For each immediate child of `dir` passing `pick_dir`, read every file in it
     /// passing `pick_file`. Resolves `dir` and each child once, so MTP stays linear.
@@ -158,6 +164,7 @@ pub trait Transport: Send + Sync {
     fn free_space(&self) -> Option<(u64, u64)>;
 
     /// Firmware/OS version string when the transport learns it at session open
+    /// (MTP reads `system/version.txt` off the object tree).
     fn firmware(&self) -> Option<String> {
         None
     }

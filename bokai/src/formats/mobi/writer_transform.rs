@@ -42,6 +42,8 @@ pub struct RewriteResult {
 /// Single-pass HTML rewriting for kindle: references.
 ///
 /// Rewrites:
+/// - `<link href="...css">` → `kindle:flow:XXXX?mime=text/css`
+/// - `<img src="...">` → `kindle:embed:XXXX?mime=...`
 pub fn rewrite_html_references_fast(
     html: &[u8],
     html_href: &str,
@@ -63,7 +65,7 @@ pub fn rewrite_html_references_fast(
         .map(|(dir, _)| dir.to_string())
         .unwrap_or_default();
 
-    // Finders for tag detection, with memoized next-match positions. A
+    // Finders for tag detection, with memoized next-match positions.
     let link_finder = memmem::Finder::new(b"<link ");
     let img_finder = memmem::Finder::new(b"<img ");
     let a_finder = memmem::Finder::new(b"<a ");
@@ -186,7 +188,7 @@ fn process_link_tag(
         }
     }
 
-    // No matching CSS flow. Don't pass the original `<link href="...css">`
+    // No matching CSS flow: the `<link>` is dropped rather than passed through.
     let _ = tag;
 }
 
@@ -425,6 +427,9 @@ fn resolve_href(base_dir: &str, href: &str) -> String {
 /// Single-pass CSS url() rewriting.
 ///
 /// Rewrites two kinds of `url()` reference to Kindle's internal schemes:
+/// - an image/font target (resolved via `resource_map`) → `kindle:embed:XXXX`;
+/// - a stylesheet target (`@import url(styleNNNN.css)`, resolved via
+///   `css_flow_map` relative to `css_href`'s directory) → `kindle:flow:XXXX`.
 pub fn rewrite_css_references_fast(
     css: &[u8],
     resource_map: &HashMap<String, usize>,
@@ -463,6 +468,7 @@ pub fn rewrite_css_references_fast(
                 output.extend_from_slice(&css[abs_start..content_start + paren_end + 1]);
             } else if url_str.ends_with(".css") {
                 // Stylesheet cross-reference — resolve to the target flow's
+                // current index.
                 let resolved = resolve_href(base_dir, &url_str);
                 if let Some(&flow_idx) = css_flow_map.get(&resolved) {
                     let mut base32_buf = [0u8; 4];
@@ -705,6 +711,8 @@ pub fn strip_xml_namespaces(html: &[u8]) -> Vec<u8> {
 fn should_drop_attr(name: &[u8]) -> bool {
     // Drop `xmlns:NAME` (but keep bare `xmlns`, and `xmlns:xlink` — it binds
     // the `xlink:href` that inlined full-page SVG illustrations depend on;
+    // dropping it leaves those `<image xlink:href>` refs unbound, which is a
+    // fatal XML parse error [epubcheck RSC-016] on re-import.
     if name.len() > 6 && name[..6].eq_ignore_ascii_case(b"xmlns:") {
         return !name[6..].eq_ignore_ascii_case(b"xlink");
     }

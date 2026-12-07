@@ -48,6 +48,8 @@ fn pinyin_of(text: &str) -> String {
 }
 
 /// The device match key: curated romaji (title/author) + auto-romanized
+/// series/publisher/tags + the raw fields, all [`canon`]'d into one
+/// space/punctuation-free lowercase ASCII string.
 #[allow(clippy::too_many_arguments)]
 pub fn search_key(
     title: &str,

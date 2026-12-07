@@ -288,23 +288,18 @@ pub fn validate(
                 });
             }
         }
-    } else {
-        // A source ASIN must survive into the KFX; for an EPUB without one the exporter
-        // synthesizes it.
+    } else if kfx.asin.is_none() {
+        // The Kindle keys a sideload by its synthesized ASIN, whatever the source states.
         let epub_asin = epub
             .identifiers
             .iter()
             .find(|(scheme, _)| is_asin_identifier(scheme))
             .map(|(_, value)| value.as_str());
-        if let Some(src_asin) = epub_asin
-            && kfx.asin.as_deref() != Some(src_asin)
-        {
-            diffs.push(FieldDiff {
-                field: "ASIN identifier",
-                epub: src_asin.to_string(),
-                kfx: kfx.asin.clone().unwrap_or_else(|| "(missing)".into()),
-            });
-        }
+        diffs.push(FieldDiff {
+            field: "ASIN",
+            epub: epub_asin.unwrap_or("(none)").to_string(),
+            kfx: "(missing)".into(),
+        });
     }
 
     // Publication date: KFX `kindle_title_metadata.issue_date` ↔ EPUB

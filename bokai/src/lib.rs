@@ -1,4 +1,6 @@
 //! # bokai
+//!
+//! A high-performance, format-agnostic ebook processing engine.
 
 pub mod export;
 pub mod formats;

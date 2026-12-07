@@ -277,6 +277,8 @@ impl<'a> Decoder<'a> {
     /// Parse only the image header and image-plane header(s) — no entropy
     /// decode, no pixel work. Cheap format sniffing (dimensions, color/bit
     /// depth, `scaled_flag`, `shift_bits`, `len_mantissa`/`exp_bias`, QPs…);
+    /// also how the encoder's external parity gates diff header fields
+    /// against reference-encoder output.
     pub fn parse_headers(&mut self) -> Result<HeaderSummary> {
         self.image_header()?;
         self.planes.push(Plane::new(false));

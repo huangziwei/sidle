@@ -24,7 +24,7 @@ pub fn detect() -> Option<DeviceInfo> {
         .clone()
         .unwrap_or_else(|| format!("anon-mtp-{:x}", dev.location_id));
 
-    // Prefer the USB product descriptor for a human-readable model. The MTP
+    // Prefer the USB product descriptor for a human-readable model.
     let model = match (&dev.manufacturer, &dev.product) {
         (Some(m), Some(p)) => Some(format!("{m} {p}")),
         (None, Some(p)) => Some(p.clone()),

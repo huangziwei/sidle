@@ -41,6 +41,7 @@ impl ImportStats {
 // ---------------------------------------------------------------------------
 
 /// Normalise a title for comparison: strip the BOM and zero-width marks, collapse
+/// internal whitespace, and trim.
 pub fn normalize_title(s: &str) -> String {
     let cleaned: String = s
         .chars()
@@ -103,6 +104,9 @@ pub fn match_book_id(conn: &Connection, title: &str) -> rusqlite::Result<Option<
 // ---------------------------------------------------------------------------
 
 /// The canonical content identity for an annotation, shared by the device-import
+/// path (`dedup_hash`) and native (Sidle-created) annotations, so the same
+/// passage highlighted both on a Kindle and in Sidle hashes identically (→ one
+/// row).
 #[allow(clippy::too_many_arguments)]
 pub fn annotation_dedup_hash(
     book_key: &str,
@@ -237,6 +241,8 @@ pub fn import_yjr(
     }
 
     // Record this device's asserted set for the book — provenance only; it never
+    // deletes a backup row (Sidle is the durable backup, so a delete on the
+    // device keeps its Sidle copy).
     if let (Some(serial), Some(bid)) = (device_serial, book_id) {
         db::record_device_book_presence(conn, serial, bid, &current_hashes, now)?;
     }
@@ -321,6 +327,7 @@ pub struct DeviceImportReport {
     /// Of those, how many matched a library book (by `kfx_sha256` infix).
     pub matched: usize,
     /// `.sdr` names with a `.yjr` but no library match — skipped (no readable
+    /// KFX to resolve text).
     pub unmatched: Vec<String>,
     /// Matched books whose `.yjr` was byte-identical to the last import, so the
     /// (expensive) text-index rebuild + re-parse was skipped entirely.
@@ -341,6 +348,7 @@ pub struct DeviceImportReport {
     /// Ink notebooks skipped because their `nbk` was unchanged since last sync.
     pub ink_unchanged: usize,
     /// Files backed up off the device this sync that the library had never seen
+    /// (a screenshot, say) → `device-backup/<serial>/<collection>/`.
     pub misc_new: usize,
     /// Files re-copied off the device this sync because they may have grown (a
     /// log). Refreshed on every sync, so unlike
@@ -389,6 +397,9 @@ pub fn match_collected_book(
 }
 
 /// Import device annotations a caller has already pulled off the device: match
+/// each `.yjr` to a library book by its `.sdr` `kfx_sha256` infix, skip the ones
+/// whose bytes are unchanged since last import, and resolve highlight text from
+/// the library's own readable KFX.
 pub fn import_collected(
     conn: &Connection,
     collected: Vec<CollectedYjr>,
@@ -418,6 +429,7 @@ pub fn import_collected_with_progress(
             ..
         } = item;
         // Prefer the exact identity: the `.sdr`'s `<sha8>` infix is the library
+        // `kfx_sha256` the Kindle bound this sidecar to.
         let book = match_collected_book(conn, &sdr_name)?;
 
         // Name what's syncing now — before the costly text-index build below.
@@ -456,6 +468,8 @@ pub fn import_collected_with_progress(
         report.matched += 1;
 
         // Cheap skip before the expensive `build_index` (which parses the full
+        // library KFX): if this device's on-device `.yjr` is byte-for-byte what
+        // we imported last time, there's nothing new to add.
         let yjr_sha = super::import::sha256_of_bytes(&yjr_bytes);
         if db::get_yjr_sync_sha(conn, device_serial, book.id)
             .context("read yjr sync checkpoint")?
@@ -702,6 +716,9 @@ mod tests {
     #[test]
     fn native_and_device_dedup_hash_agree() {
         // The shared codec (the native create path uses `annotation_dedup_hash`)
+        // and the device wrapper (`dedup_hash`) must produce the SAME hash for the
+        // same book + kind + anchor + text + note — so a passage highlighted both
+        // in Sidle and on a Kindle dedups to one row.
         let r = Resolved {
             kind: Kind::Highlight,
             eid_start: Some(1254),
@@ -937,6 +954,7 @@ mod tests {
     }
 
     /// Ink covers no text, so a row here would surface as a bodyless junk entry
+    /// in the sidebar.
     #[test]
     fn handwritten_notes_are_not_stored_as_text_annotations() {
         for name in ["handwritten_note", "handwritten_on_content_note"] {

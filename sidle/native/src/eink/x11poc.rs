@@ -1,6 +1,4 @@
 //! Proof-of-concept for the X11-window rewrite.
-//!
-//! The one risky unknown before porting Sidle's renderer off raw `/dev/fb0`:
 
 use anyhow::{Context, Result};
 use x11rb::connection::Connection;

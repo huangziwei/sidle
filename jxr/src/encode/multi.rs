@@ -19,6 +19,9 @@ const I_OFF: [i32; 6] = [0, 4, 2, 8, 12, 1];
 const I_FLC: [u32; 6] = [0, 2, 1, 2, 2, 0];
 
 /// One `nc`-component image plane coded per-component: quantized
+/// coefficients plus the shared adaptive entropy state, encodable one
+/// macroblock at a time ([`super::gray::YOnlyPlane`] × N components with the
+/// class-bucketed state of [`super::color::ColorPlane`]).
 pub(super) struct MultiPlane {
     pub(super) mbw: usize,
     pub(super) mbh: usize,
@@ -168,6 +171,10 @@ impl MultiPlane {
                     let hp_sf = csf(byte_of(comp, qp.hp, chroma_qp.hp), comp, scaled, HP);
                     let buf = &mut buf_grid[mbx][mby][comp];
                     // Scaled mode floor-halves the block-DCs of every
+                    // component > 0 (the decoder doubles them back,
+                    // decoder.rs first_level_inverse_transform — the generic
+                    // full-res arm covers YUVK/NCOMPONENT, not just YUV
+                    // chroma).
                     transform::forward_stage2_mb(buf, scaled && comp > 0);
                     if hp_sf > 1 {
                         for blk in 0..16 {

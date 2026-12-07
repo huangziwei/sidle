@@ -9,6 +9,7 @@ use crate::library::import::write_bytes_atomic;
 
 /// Replace the cover image inside `epub_path` with `new_bytes`. `new_ext` is
 /// the lowercased extension matching the format of those bytes (e.g. `"jpg"`)
+/// — used to compute the new `media-type` for the OPF manifest entry.
 pub fn replace_cover(epub_path: &Path, new_bytes: &[u8], new_ext: &str) -> Result<bool> {
     let epub_bytes =
         std::fs::read(epub_path).with_context(|| format!("read {}", epub_path.display()))?;
@@ -49,7 +50,7 @@ pub fn replace_cover(epub_path: &Path, new_bytes: &[u8], new_ext: &str) -> Resul
 }
 
 /// Ensure the EPUB at `epub_path` shows `new_bytes` as its cover, healing EPUBs
-/// that carry no cover slot to overwrite. Three cases, in order:
+/// that carry no cover slot to overwrite.
 pub fn ensure_cover(
     epub_path: &Path,
     kfx_path: Option<&Path>,
@@ -293,7 +294,7 @@ fn rewrite_opf_for_cover(opf: &str, cover_basename: &str, new_media_type: &str) 
     out
 }
 
-/// Replace the value of `attr="..."` on a single line. Returns the line
+/// Replace the value of `attr="..."` on a single line.
 fn replace_attr_value(line: &str, attr: &str, new_value: &str) -> String {
     let needle = format!(" {attr}=\"");
     let Some(start) = line.find(&needle) else {
@@ -372,6 +373,8 @@ mod tests {
     #[test]
     fn a_cover_edit_introduces_no_validator_finding() {
         // A real 1×1 PNG: the validator decodes every declared raster resource
+        // (PKG-021), so a hand-waved header would fail the assertion on the
+        // fixture rather than on the edit.
         let png: &[u8] = &[
             0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
             0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,

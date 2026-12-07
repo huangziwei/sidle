@@ -26,6 +26,7 @@ pub use transport::{TEntry, TPath, Transport};
 /// What sidle knows about a connected Kindle.
 ///
 /// `transport` carries the variant-specific bits (mount path for mass-storage;
+/// USB bus/address + cached object roots for MTP).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DeviceInfo {
     pub serial: String,

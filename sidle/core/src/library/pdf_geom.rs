@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 use crate::library::LibraryPaths;
 
 /// One page's anchor geometry. `eids` is the union of the page's text-run eids
+/// and its structural eids (image / container / page_template) — the same set
+/// the reader's `buildPdfEidIndex` registers, so an anchor eid resolves to the
+/// same page in both.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PageGeom {
     /// Page box width in points (the box the overlay crop is relative to).
