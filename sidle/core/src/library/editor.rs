@@ -516,6 +516,469 @@ pub fn restore(
     })
 }
 
+/// The size of the colour strike embedded for emoji, in pixels per em.
+const STRIKE_PPEM: u16 = 96;
+
+/// The largest font file a face with cubic outlines is embedded from. Such a
+/// face goes into the book whole, not cut down to the characters it draws.
+const MAX_WHOLE_FACE: usize = 8 << 20;
+
+/// A grapheme cluster of a book's text and how often it occurs.
+#[derive(Debug, Clone, Serialize)]
+pub struct GlyphCluster {
+    pub text: String,
+    pub count: usize,
+    /// The cluster's code points, as `U+1F44B U+1F3FD`.
+    pub code_points: String,
+}
+
+/// How an installed face goes into a book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Embedding {
+    /// Its outlines, cut down to the glyphs its clusters reach.
+    Subset,
+    /// The whole face.
+    Whole,
+    /// Its colour bitmaps, as one strike of uncompressed pixels.
+    ColorStrike,
+}
+
+/// An installed face and the clusters it is to draw.
+#[derive(Debug, Clone, Serialize)]
+pub struct PlannedFace {
+    /// The installed family.
+    pub family: String,
+    /// The font file on this computer.
+    pub path: String,
+    pub index: u32,
+    pub embedding: Embedding,
+    pub clusters: Vec<GlyphCluster>,
+    #[serde(skip)]
+    post_script_name: String,
+    #[serde(skip)]
+    id: fontdb::ID,
+}
+
+/// The installed faces that draw the characters of a book no Kindle font
+/// draws and no face the book ships draws either.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GlyphPlan {
+    pub faces: Vec<PlannedFace>,
+    /// Clusters no installed face draws.
+    pub unresolved: Vec<GlyphCluster>,
+}
+
+/// A font member an embedding added to a book.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmbeddedFont {
+    pub member: String,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EmbedReport {
+    pub plan: GlyphPlan,
+    pub embedded: Vec<EmbeddedFont>,
+    /// The stylesheet declaring the embedded faces.
+    pub stylesheet: Option<String>,
+    pub notes: Vec<String>,
+    pub written: bool,
+}
+
+/// Which installed faces draw the characters of `book` that no Kindle font
+/// draws.
+pub fn glyph_plan(book: &BookRow) -> Result<GlyphPlan> {
+    let (_, pkg) = epub_source(book)?;
+    plan_glyphs(&pkg, &installed_fonts())
+}
+
+/// Embeds the faces [`glyph_plan`] finds into `book`'s source: each cut down
+/// to the characters it draws (colour emoji as a strike of uncompressed
+/// pixels, which a Kindle draws without a PNG decoder) and pinned to them.
+/// The result goes to `out` when given, and replaces the source when `write`.
+pub fn embed_fonts(
+    conn: &Connection,
+    book: &BookRow,
+    write: bool,
+    out: Option<&std::path::Path>,
+) -> Result<EmbedReport> {
+    let (path, mut pkg) = epub_source(book)?;
+    let fonts = installed_fonts();
+    let plan = plan_glyphs(&pkg, &fonts)?;
+    let mut faces = Vec::with_capacity(plan.faces.len());
+    for face in &plan.faces {
+        let clusters: Vec<String> = face.clusters.iter().map(|c| c.text.clone()).collect();
+        let (family, file_name) = embedded_names(face);
+        let data = fonts
+            .with_face_data(face.id, |data, index| {
+                face_data(data, index, face.embedding, &clusters, &family)
+            })
+            .with_context(|| format!("read {}", face.path))?
+            .with_context(|| format!("embed {} from {}", face.family, face.path))?;
+        faces.push(epub::FaceEmbed {
+            family,
+            file_name,
+            data,
+            clusters,
+        });
+    }
+    let changes = if faces.is_empty() {
+        epub::Changes::default()
+    } else {
+        epub::embed_fonts(&mut pkg, &faces).context("embed the fonts")?
+    };
+    let bytes = pkg.to_bytes().context("repackage the EPUB")?;
+    if let Some(out) = out {
+        std::fs::write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
+    }
+    let written = write && !changes.is_empty();
+    if written {
+        source::commit(conn, book.id, Source::Epub, &path, &bytes)?;
+    }
+    let embedded = changes
+        .added
+        .iter()
+        .filter(|(_, media_type)| media_type != "text/css")
+        .map(|(member, _)| EmbeddedFont {
+            member: member.clone(),
+            size: pkg.get(member).map_or(0, <[u8]>::len),
+        })
+        .collect();
+    let stylesheet = changes
+        .added
+        .iter()
+        .find(|(_, media_type)| media_type == "text/css")
+        .map(|(member, _)| member.clone());
+    Ok(EmbedReport {
+        plan,
+        embedded,
+        stylesheet,
+        notes: changes.notes,
+        written,
+    })
+}
+
+fn epub_source(book: &BookRow) -> Result<(String, EpubPackage)> {
+    let (source, path) = source::of(book)?;
+    if source != Source::Epub {
+        anyhow::bail!(
+            "fonts are embedded in an EPUB source; this is a {}-source book",
+            source.as_str()
+        );
+    }
+    let bytes = std::fs::read(&path).with_context(|| format!("read {path}"))?;
+    let pkg = EpubPackage::parse(&bytes).with_context(|| format!("open {path}"))?;
+    Ok((path, pkg))
+}
+
+/// The fonts installed on this computer.
+fn installed_fonts() -> fontdb::Database {
+    let mut fonts = fontdb::Database::new();
+    fonts.load_system_fonts();
+    fonts
+}
+
+fn plan_glyphs(pkg: &EpubPackage, fonts: &fontdb::Database) -> Result<GlyphPlan> {
+    let clusters = epub::uncovered_clusters(pkg, bokai::formats::kfx::device_glyphs::draws_cluster)
+        .context("read the book's text")?;
+    if clusters.is_empty() {
+        return Ok(GlyphPlan::default());
+    }
+    let texts: Vec<&str> = clusters.iter().map(|c| c.text.as_str()).collect();
+    let mut css = String::new();
+    for m in epub::members(pkg).context("read the package manifest")? {
+        if m.role == MemberRole::Style
+            && let Some(bytes) = pkg.get(&m.path)
+        {
+            css.push_str(&decode(bytes));
+            css.push('\n');
+        }
+    }
+    let named = named_families(&css);
+    let mut ids = Vec::new();
+    let mut candidates = Vec::new();
+    for info in fonts.faces() {
+        let found = fonts
+            .with_face_data(info.id, |data, index| {
+                installed_face(info, data, index, &texts, &named)
+            })
+            .flatten();
+        if let Some(found) = found {
+            ids.push(info.id);
+            candidates.push(found);
+        }
+    }
+    let (picks, unresolved) = resolve(&texts, &candidates);
+    Ok(GlyphPlan {
+        faces: picks
+            .into_iter()
+            .map(|(i, covered)| {
+                let c = &candidates[i];
+                PlannedFace {
+                    family: c.family.clone(),
+                    path: c.path.clone(),
+                    index: c.index,
+                    embedding: match c.kind {
+                        Kind::Color => Embedding::ColorStrike,
+                        Kind::TrueType => Embedding::Subset,
+                        Kind::Cff => Embedding::Whole,
+                    },
+                    clusters: covered
+                        .iter()
+                        .map(|&k| glyph_cluster(&clusters[k]))
+                        .collect(),
+                    post_script_name: c.post_script_name.clone(),
+                    id: ids[i],
+                }
+            })
+            .collect(),
+        unresolved: unresolved
+            .iter()
+            .map(|&k| glyph_cluster(&clusters[k]))
+            .collect(),
+    })
+}
+
+fn glyph_cluster(cluster: &epub::TextCluster) -> GlyphCluster {
+    GlyphCluster {
+        text: cluster.text.clone(),
+        count: cluster.count,
+        code_points: cluster
+            .text
+            .chars()
+            .map(|c| format!("U+{:04X}", u32::from(c)))
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+/// The families stylesheet text names in `font-family` declarations,
+/// lowercase.
+fn named_families(css: &str) -> BTreeSet<String> {
+    let lower = css.to_lowercase();
+    let mut out = BTreeSet::new();
+    for (at, _) in lower.match_indices("font-family") {
+        let Some(value) = lower[at + "font-family".len()..]
+            .trim_start()
+            .strip_prefix(':')
+        else {
+            continue;
+        };
+        let end = value.find([';', '}']).unwrap_or(value.len());
+        for name in value[..end].replace("!important", "").split(',') {
+            let name = name.trim().trim_matches(['"', '\'']).trim();
+            if !name.is_empty() {
+                out.insert(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// How a face draws, to the resolver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Colour bitmaps.
+    Color,
+    /// Quadratic outlines, which are cut down to the glyphs a book needs.
+    TrueType,
+    /// Cubic outlines, which go into a book whole.
+    Cff,
+}
+
+/// An installed face that draws some of a book's undrawable clusters.
+#[derive(Debug, Clone)]
+struct InstalledFace {
+    family: String,
+    path: String,
+    index: u32,
+    post_script_name: String,
+    kind: Kind,
+    /// The size of the font file holding the face.
+    bytes: usize,
+    upright: bool,
+    /// How far the face's weight is from regular (400).
+    weight_gap: u16,
+    /// Whether the book's stylesheets name the family.
+    named: bool,
+    /// The clusters it draws, as indexes into the book's list.
+    covers: Vec<usize>,
+}
+
+/// The installed face `info` as a candidate for `texts`, when it draws one of
+/// them. Faces of hidden families (named with a leading dot, the system's
+/// own) and faces with neither colour bitmaps nor outlines are passed over.
+fn installed_face(
+    info: &fontdb::FaceInfo,
+    data: &[u8],
+    index: u32,
+    texts: &[&str],
+    named: &BTreeSet<String>,
+) -> Option<InstalledFace> {
+    let face = bokai::font::Face::parse(data, index)?;
+    let family = face
+        .family()
+        .or_else(|| info.families.first().map(|(f, _)| f.clone()))?;
+    if family.starts_with('.') {
+        return None;
+    }
+    let kind = if face.has_color_bitmaps() {
+        Kind::Color
+    } else {
+        match face.outlines() {
+            bokai::font::Outlines::TrueType => Kind::TrueType,
+            bokai::font::Outlines::Cff => Kind::Cff,
+            bokai::font::Outlines::None => return None,
+        }
+    };
+    let covers: Vec<usize> = texts
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| face.covers_cluster(t))
+        .map(|(k, _)| k)
+        .collect();
+    if covers.is_empty() {
+        return None;
+    }
+    let path = match &info.source {
+        fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => p.display().to_string(),
+        fontdb::Source::Binary(_) => String::new(),
+    };
+    Some(InstalledFace {
+        named: named.contains(&family.to_lowercase()),
+        family,
+        path,
+        index,
+        post_script_name: info.post_script_name.clone(),
+        kind,
+        bytes: data.len(),
+        upright: info.style == fontdb::Style::Normal,
+        weight_gap: info.weight.0.abs_diff(400),
+        covers,
+    })
+}
+
+/// Which candidates draw which clusters, and the clusters none draws.
+///
+/// Emoji go to colour faces first. What is left of them then goes, with every
+/// other cluster, to faces with outlines: TrueType faces, and faces with cubic
+/// outlines whose file is small enough to embed whole. Each pass takes one
+/// face at a time, the best by [`preference`] among those drawing a cluster
+/// not yet assigned, until none does.
+fn resolve(texts: &[&str], candidates: &[InstalledFace]) -> (Vec<(usize, Vec<usize>)>, Vec<usize>) {
+    let mut picks = Vec::new();
+    let emoji: BTreeSet<usize> = (0..texts.len())
+        .filter(|&k| bokai::text::is_emoji(texts[k]))
+        .collect();
+    let mut left = emoji.clone();
+    take_faces(candidates, |c| c.kind == Kind::Color, &mut left, &mut picks);
+    left.extend((0..texts.len()).filter(|k| !emoji.contains(k)));
+    let outlined = |c: &InstalledFace| match c.kind {
+        Kind::Color => false,
+        Kind::TrueType => true,
+        Kind::Cff => c.bytes <= MAX_WHOLE_FACE,
+    };
+    take_faces(candidates, outlined, &mut left, &mut picks);
+    (picks, left.into_iter().collect())
+}
+
+fn take_faces(
+    candidates: &[InstalledFace],
+    eligible: impl Fn(&InstalledFace) -> bool,
+    left: &mut BTreeSet<usize>,
+    picks: &mut Vec<(usize, Vec<usize>)>,
+) {
+    loop {
+        let best = candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| eligible(c))
+            .map(|(i, c)| (i, c.covers.iter().filter(|k| left.contains(k)).count()))
+            .filter(|&(_, gain)| gain > 0)
+            .max_by(|&(a, a_gain), &(b, b_gain)| {
+                preference(&candidates[a], a_gain, &candidates[b], b_gain)
+            });
+        let Some((i, _)) = best else {
+            return;
+        };
+        let taken: Vec<usize> = candidates[i]
+            .covers
+            .iter()
+            .copied()
+            .filter(|k| left.contains(k))
+            .collect();
+        for k in &taken {
+            left.remove(k);
+        }
+        picks.push((i, taken));
+    }
+}
+
+/// Orders two candidates as picks, the better last: a family the book's
+/// stylesheets name, then more clusters drawn, TrueType outlines (cut down
+/// rather than embedded whole), an upright face, a weight nearer regular, a
+/// smaller font file, and last family, path and face index.
+fn preference(
+    a: &InstalledFace,
+    a_gain: usize,
+    b: &InstalledFace,
+    b_gain: usize,
+) -> std::cmp::Ordering {
+    a.named
+        .cmp(&b.named)
+        .then(a_gain.cmp(&b_gain))
+        .then((a.kind == Kind::TrueType).cmp(&(b.kind == Kind::TrueType)))
+        .then(a.upright.cmp(&b.upright))
+        .then(b.weight_gap.cmp(&a.weight_gap))
+        .then(b.bytes.cmp(&a.bytes))
+        .then_with(|| b.family.cmp(&a.family))
+        .then_with(|| b.path.cmp(&a.path))
+        .then(b.index.cmp(&a.index))
+}
+
+/// The family an embedded face is declared under, and its file name. A face
+/// cut down to some characters is named as a subset, so it never stands in
+/// for the installed family where the book is read.
+fn embedded_names(face: &PlannedFace) -> (String, String) {
+    let stem: String = face
+        .post_script_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let stem = if stem.is_empty() {
+        "Font".to_string()
+    } else {
+        stem
+    };
+    match face.embedding {
+        Embedding::Whole => (face.family.clone(), format!("{stem}.otf")),
+        Embedding::Subset | Embedding::ColorStrike => (
+            format!("{} Subset", face.family),
+            format!("{stem}-Subset.ttf"),
+        ),
+    }
+}
+
+fn face_data(
+    data: &[u8],
+    index: u32,
+    embedding: Embedding,
+    clusters: &[String],
+    family: &str,
+) -> Result<Vec<u8>, bokai::font::FontError> {
+    match embedding {
+        Embedding::Subset => {
+            let chars: BTreeSet<char> = clusters.iter().flat_map(|c| c.chars()).collect();
+            bokai::font::subset(data, index, &chars, family)
+        }
+        Embedding::Whole => bokai::font::extract(data, index, family),
+        Embedding::ColorStrike => {
+            bokai::font::color_strike(data, index, clusters, STRIKE_PPEM, family)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -632,6 +1095,99 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|f| f.severity == "error" && f.member.as_deref() == Some("OEBPS/extra.css"))
+        );
+    }
+
+    fn installed(family: &str, kind: Kind, bytes: usize, covers: &[usize]) -> InstalledFace {
+        InstalledFace {
+            family: family.to_string(),
+            path: format!("/fonts/{family}"),
+            index: 0,
+            post_script_name: family.replace(' ', ""),
+            kind,
+            bytes,
+            upright: true,
+            weight_gap: 0,
+            named: false,
+            covers: covers.to_vec(),
+        }
+    }
+
+    #[test]
+    fn emoji_take_colour_faces_and_other_clusters_take_outlines() {
+        let texts = ["😀", "\u{1121C}", "\u{10A44}", "👋🏽", "∮"];
+        let candidates = vec![
+            installed("Apple Color Emoji", Kind::Color, 1 << 27, &[0, 1, 3]),
+            installed("Noto Sans Khojki", Kind::TrueType, 60_000, &[1]),
+            installed("Noto Sans Kharoshthi", Kind::TrueType, 60_000, &[2]),
+            installed("Symbols", Kind::TrueType, 900_000, &[0, 4]),
+        ];
+        let (picks, left) = resolve(&texts, &candidates);
+        assert_eq!(
+            picks,
+            vec![(0, vec![0, 3]), (2, vec![2]), (1, vec![1]), (3, vec![4])]
+        );
+        assert!(left.is_empty());
+
+        let (picks, left) = resolve(&texts, &candidates[1..]);
+        assert_eq!(picks, vec![(2, vec![0, 4]), (1, vec![2]), (0, vec![1])]);
+        assert_eq!(left, vec![3]);
+    }
+
+    #[test]
+    fn a_named_family_comes_first_and_whole_faces_must_be_small() {
+        let texts = ["\u{1D400}", "\u{1D401}", "\u{20BB7}"];
+        let mut italic = installed("Glyf Math", Kind::TrueType, 2 << 20, &[0, 1]);
+        italic.upright = false;
+        italic.path.push_str(" Italic");
+        let candidates = vec![
+            installed("Big Math", Kind::Cff, 9 << 20, &[0, 1, 2]),
+            installed("Small Math", Kind::Cff, 1 << 20, &[0, 1]),
+            italic,
+            installed("Glyf Math", Kind::TrueType, 2 << 20, &[0, 1]),
+            InstalledFace {
+                named: true,
+                ..installed("Book Serif", Kind::TrueType, 5 << 20, &[1])
+            },
+        ];
+        let (picks, left) = resolve(&texts, &candidates);
+        assert_eq!(picks, vec![(4, vec![1]), (3, vec![0])]);
+        assert_eq!(left, vec![2]);
+    }
+
+    #[test]
+    fn stylesheets_name_families_in_font_family_declarations() {
+        let css = "p { font-family: \"Noto Serif\", 'Hiragino Mincho ProN', serif !important }\n@font-face { font-family: Custom; src: url(a.ttf) }\nh1{font-family :X}\nfont-family-x { }";
+        let names: Vec<String> = named_families(css).into_iter().collect();
+        assert_eq!(
+            names,
+            ["custom", "hiragino mincho pron", "noto serif", "serif", "x"]
+        );
+    }
+
+    #[test]
+    fn subsets_are_named_as_subsets() {
+        let mut face = PlannedFace {
+            family: "Noto Sans Khojki".to_string(),
+            path: String::new(),
+            index: 0,
+            embedding: Embedding::Subset,
+            clusters: Vec::new(),
+            post_script_name: "NotoSansKhojki-Regular".to_string(),
+            id: fontdb::ID::dummy(),
+        };
+        assert_eq!(
+            embedded_names(&face),
+            (
+                "Noto Sans Khojki Subset".to_string(),
+                "NotoSansKhojki-Regular-Subset.ttf".to_string()
+            )
+        );
+        face.embedding = Embedding::Whole;
+        face.post_script_name.clear();
+        assert_eq!(
+            embedded_names(&face),
+            ("Noto Sans Khojki".to_string(), "Font.otf".to_string())
         );
     }
 }

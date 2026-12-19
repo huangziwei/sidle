@@ -36,6 +36,7 @@ pub fn validate(bytes: &[u8]) -> Report {
             report.findings.extend(toc_findings(bytes));
             report.findings.extend(style_findings(bytes));
             report.findings.extend(package_findings(bytes));
+            report.findings.extend(glyph_findings(bytes));
         }
     } else {
         // A single KFX container (or an unknown blob → container-unreadable).
@@ -153,6 +154,56 @@ fn package_findings(bytes: &[u8]) -> Vec<Finding> {
     }]
 }
 
+/// How many of a book's undrawable clusters a glyph finding lists by name.
+const LISTED_CLUSTERS: usize = 24;
+
+/// The characters of an EPUB's body text that no Kindle face draws as written
+/// and no face the book ships covers, as one finding for the book.
+fn glyph_findings(bytes: &[u8]) -> Vec<Finding> {
+    let Ok(pkg) = crate::formats::epub::EpubPackage::parse(bytes) else {
+        return Vec::new();
+    };
+    let Ok(clusters) = crate::formats::epub::uncovered_clusters(
+        &pkg,
+        crate::formats::kfx::device_glyphs::draws_cluster,
+    ) else {
+        return Vec::new();
+    };
+    if clusters.is_empty() {
+        return Vec::new();
+    }
+    let occurrences: usize = clusters.iter().map(|c| c.count).sum();
+    let mut listed: Vec<String> = clusters
+        .iter()
+        .take(LISTED_CLUSTERS)
+        .map(|c| match c.count {
+            1 => c.text.clone(),
+            n => format!("{} ×{n}", c.text),
+        })
+        .collect();
+    if clusters.len() > LISTED_CLUSTERS {
+        listed.push(format!("and {} more", clusters.len() - LISTED_CLUSTERS));
+    }
+    let plural = |n: usize| if n == 1 { "" } else { "s" };
+    vec![Finding {
+        check: "glyphs",
+        rule: "undrawable".to_string(),
+        severity: Severity::Warning,
+        location: "<book>".to_string(),
+        message: format!(
+            "{} character{} no Kindle font draws as written ({occurrences} occurrence{}): {}",
+            clusters.len(),
+            plural(clusters.len()),
+            plural(occurrences),
+            listed.join("  ")
+        ),
+        fix: Some(FixHint::new(
+            "embed-fonts",
+            "Embed fonts that draw them into the book",
+        )),
+    }]
+}
+
 fn style_findings(bytes: &[u8]) -> Vec<Finding> {
     let Ok(Some(flat)) = crate::formats::epub::flattened_styles(bytes) else {
         return Vec::new();
@@ -199,6 +250,31 @@ mod tests {
 
         report.findings.push(finding(Severity::Warning, "warn"));
         assert!(!report.is_clean());
+    }
+
+    #[test]
+    fn characters_no_kindle_font_draws_make_one_finding_until_embedded() {
+        use crate::formats::epub::edit::tests::{glyph_book, glyph_faces};
+        let bytes = glyph_book().to_bytes().unwrap();
+        let findings = super::glyph_findings(&bytes);
+        assert_eq!(findings.len(), 1);
+        let f = &findings[0];
+        assert_eq!(
+            (f.check, f.rule.as_str(), f.severity, f.location.as_str()),
+            ("glyphs", "undrawable", Severity::Warning, "<book>")
+        );
+        assert_eq!(
+            f.message,
+            "4 characters no Kindle font draws as written (6 occurrences): 😀 ×3  👋🏽  👋  \u{1121C}"
+        );
+        assert_eq!(
+            f.fix.as_ref().map(|h| h.action.as_str()),
+            Some("embed-fonts")
+        );
+
+        let mut pkg = glyph_book();
+        crate::formats::epub::embed_fonts(&mut pkg, &glyph_faces()).unwrap();
+        assert!(super::glyph_findings(&pkg.to_bytes().unwrap()).is_empty());
     }
 
     #[test]

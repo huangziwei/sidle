@@ -15,9 +15,10 @@ pub mod unflatten_styles;
 mod zip_repair;
 
 pub use edit::{
-    Changes, EpubPackage, Member, MemberRole, UnusedRule, add_manifest_item, beautify, members,
-    merge_with_next, pretty_css, pretty_xhtml, remove_manifest_item, remove_unused_css,
-    rename_class, split_document, unused_css, upgrade_to_epub3,
+    Changes, EpubPackage, FaceEmbed, Member, MemberRole, TextCluster, UnusedRule,
+    add_manifest_item, beautify, embed_fonts, members, merge_with_next, pretty_css, pretty_xhtml,
+    remove_manifest_item, remove_unused_css, rename_class, split_document, uncovered_clusters,
+    unused_css, upgrade_to_epub3,
 };
 pub use image_extract::{ExtractedImage, epub_extract_images};
 pub use metadata_edit::{MetadataPatch, edit_metadata};

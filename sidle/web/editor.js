@@ -1254,6 +1254,8 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
     switch (f.fix_action) {
       case "restore-styles":
         return restoreStylesAction();
+      case "embed-fonts":
+        return embedFontsAction();
       case "upgrade-epub3":
         return fixButton("Upgrade to EPUB 3", upgradeBook);
       case "rebuild-toc":
@@ -1474,6 +1476,17 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
       }
       return;
     }
+    await adoptRewrite(res);
+    const r = res.report;
+    const diffs = r.diffs.reduce((n, d) => n + d.count, 0);
+    toast(`Restored ${r.documents.length} file${r.documents.length === 1 ? "" : "s"} from “${r.reference}”` +
+      `${r.residual.length ? `, ${r.residual.length} class${r.residual.length === 1 ? "" : "es"} kept with a residual rule` : ""}` +
+      `${diffs ? `, ${diffs} computed-style change${diffs === 1 ? "" : "s"}` : ""} — regenerating the Kindle file…`);
+  }
+
+  // Takes up a book the backend rewrote and committed: its members, findings
+  // and TOC, with every buffer and preview dropped.
+  async function adoptRewrite(res) {
     for (const m of st.members) preview.forget(m.path);
     st.buffers.clear();
     st.members = res.members;
@@ -1485,11 +1498,64 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
     const current = st.members.some((m) => m.path === st.current) ? st.current : spineMembers()[0]?.path;
     if (current) await open(current);
     if (st.tab === "findings") renderFindings();
-    const r = res.report;
-    const diffs = r.diffs.reduce((n, d) => n + d.count, 0);
-    toast(`Restored ${r.documents.length} file${r.documents.length === 1 ? "" : "s"} from “${r.reference}”` +
-      `${r.residual.length ? `, ${r.residual.length} class${r.residual.length === 1 ? "" : "es"} kept with a residual rule` : ""}` +
-      `${diffs ? `, ${diffs} computed-style change${diffs === 1 ? "" : "s"}` : ""} — regenerating the Kindle file…`);
+  }
+
+  // Lists which font on this computer draws which of the characters no Kindle
+  // font draws, with the button that embeds them.
+  function embedFontsAction() {
+    const box = el("div", "tx-fix");
+    const plan = el("div", "tx-glyph-plan");
+    plan.append(el("span", "editor-muted", "Looking for fonts on this computer…"));
+    const go = button("btn btn-small", "Embed fonts", embedFonts);
+    go.disabled = true;
+    box.append(plan, go);
+    api.invoke("editor_glyph_plan", { bookId }).then((res) => {
+      if (st.destroyed) return;
+      plan.replaceChildren();
+      const how = { "color-strike": "in colour", subset: "subset", whole: "whole font" };
+      for (const face of res.faces) {
+        const row = el("div", "tx-glyph-face");
+        row.append(el("span", "tx-glyph-chars", face.clusters.map((c) => c.text).join(" ")));
+        row.append(el("span", "tx-finding-loc", `${face.family} · ${how[face.embedding] || face.embedding}`));
+        plan.append(row);
+      }
+      if (res.unresolved.length) {
+        const row = el("div", "tx-glyph-face");
+        row.append(el("span", "tx-glyph-chars", res.unresolved.map((c) => c.text).join(" ")));
+        row.append(el("span", "tx-finding-loc", "No font on this computer draws these"));
+        plan.append(row);
+      }
+      if (!res.faces.length && !res.unresolved.length) {
+        plan.append(el("span", "editor-muted", "Every character has a font."));
+      }
+      go.disabled = !res.faces.length;
+    }).catch((err) => {
+      plan.replaceChildren(el("span", "editor-muted", `Couldn't read this computer's fonts: ${err}`));
+    });
+    return box;
+  }
+
+  async function embedFonts() {
+    if ([...st.buffers.values()].some((b) => b.dirty)) {
+      toast("Save or revert your edits first.", true);
+      return;
+    }
+    let res;
+    try {
+      res = await api.invoke("editor_embed_fonts", { bookId });
+    } catch (err) {
+      toast(`Embedding failed: ${err}`, true);
+      return;
+    }
+    if (st.destroyed) return;
+    if (!res.report.written) {
+      toast("Nothing to embed: every character has a font.");
+      return;
+    }
+    await adoptRewrite(res);
+    const fonts = res.report.embedded.length;
+    const chars = res.report.plan.faces.reduce((n, f) => n + f.clusters.length, 0);
+    toast(`Embedded ${fonts} font${fonts === 1 ? "" : "s"} for ${chars} character${chars === 1 ? "" : "s"} — regenerating the Kindle file…`);
   }
 
   function buildSearchTab() {

@@ -89,6 +89,17 @@ pub enum EditOp {
         #[command(flatten)]
         apply: Apply,
     },
+    /// Embed fonts from this computer for the characters no Kindle font draws, and print which font draws which.
+    EmbedFonts {
+        /// Report the plan without writing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Also write the EPUB with the fonts embedded to FILE.
+        #[arg(long, value_name = "FILE")]
+        out: Option<std::path::PathBuf>,
+        #[arg(long)]
+        no_reconvert: bool,
+    },
 }
 
 #[derive(Args)]
@@ -141,7 +152,89 @@ pub fn run(ctx: &Ctx, args: EditArgs) -> Result<()> {
             operate(ctx, &book, Operation::MergeWithNext { member }, apply)
         }
         EditOp::Upgrade { apply } => operate(ctx, &book, Operation::UpgradeEpub3, apply),
+        EditOp::EmbedFonts {
+            dry_run,
+            out,
+            no_reconvert,
+        } => embed_fonts(ctx, &book, dry_run, out, no_reconvert),
     }
+}
+
+fn reconvert(ctx: &Ctx, id: i64) -> Result<()> {
+    crate::cmd::convert::run(
+        ctx,
+        crate::cmd::convert::ConvertArgs::sweep(
+            Select {
+                ids: vec![id],
+                ..Default::default()
+            },
+            true,
+            None,
+        ),
+    )
+}
+
+fn embed_fonts(
+    ctx: &Ctx,
+    book: &BookRow,
+    dry_run: bool,
+    out: Option<std::path::PathBuf>,
+    no_reconvert: bool,
+) -> Result<()> {
+    let report = {
+        let conn = ctx.conn();
+        editor::embed_fonts(&conn, book, !dry_run, out.as_deref())?
+    };
+    ctx.report(&report, || {
+        let plan = &report.plan;
+        if plan.faces.is_empty() && plan.unresolved.is_empty() {
+            println!("a Kindle font or a font the book ships draws every character");
+            return;
+        }
+        for face in &plan.faces {
+            let how = match face.embedding {
+                editor::Embedding::Subset => "subset",
+                editor::Embedding::Whole => "whole face",
+                editor::Embedding::ColorStrike => "colour strike",
+            };
+            println!("{} ({how}) {}", face.family, face.path);
+            for c in &face.clusters {
+                println!("  {}  {}  x{}", c.text, c.code_points, c.count);
+            }
+        }
+        if !plan.unresolved.is_empty() {
+            println!("no installed font draws");
+            for c in &plan.unresolved {
+                println!("  {}  {}  x{}", c.text, c.code_points, c.count);
+            }
+        }
+        for f in &report.embedded {
+            println!("  added    {} ({} bytes)", f.member, f.size);
+        }
+        if let Some(sheet) = &report.stylesheet {
+            println!("  added    {sheet}");
+        }
+        for n in &report.notes {
+            println!("  {n}");
+        }
+        if let Some(out) = &out {
+            println!("wrote {}", out.display());
+        }
+        println!(
+            "{}",
+            if report.written {
+                "written to the book's source"
+            } else if dry_run {
+                "dry run: the book's source is unchanged"
+            } else {
+                "nothing to write"
+            }
+        );
+    })?;
+    if report.written && !no_reconvert {
+        reconvert(ctx, book.id)?;
+    }
+    Ok(())
 }
 
 fn operate(ctx: &Ctx, book: &BookRow, op: Operation, apply: Apply) -> Result<()> {
@@ -173,17 +266,7 @@ fn operate(ctx: &Ctx, book: &BookRow, op: Operation, apply: Apply) -> Result<()>
         }
     })?;
     if !written.is_empty() && !apply.no_reconvert {
-        crate::cmd::convert::run(
-            ctx,
-            crate::cmd::convert::ConvertArgs::sweep(
-                Select {
-                    ids: vec![book.id],
-                    ..Default::default()
-                },
-                true,
-                None,
-            ),
-        )?;
+        reconvert(ctx, book.id)?;
     }
     Ok(())
 }
@@ -256,17 +339,7 @@ fn put(
         println!("wrote {} member(s) to {}", written.len(), session.path())
     })?;
     if !no_reconvert {
-        crate::cmd::convert::run(
-            ctx,
-            crate::cmd::convert::ConvertArgs::sweep(
-                Select {
-                    ids: vec![book.id],
-                    ..Default::default()
-                },
-                true,
-                None,
-            ),
-        )?;
+        reconvert(ctx, book.id)?;
     }
     Ok(())
 }
@@ -367,17 +440,7 @@ fn restore_styles(
         );
     })?;
     if report.written && !no_reconvert {
-        crate::cmd::convert::run(
-            ctx,
-            crate::cmd::convert::ConvertArgs::sweep(
-                Select {
-                    ids: vec![book.id],
-                    ..Default::default()
-                },
-                true,
-                None,
-            ),
-        )?;
+        reconvert(ctx, book.id)?;
     }
     Ok(())
 }

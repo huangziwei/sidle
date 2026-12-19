@@ -1405,6 +1405,112 @@ async fn commit_edited_source(
     .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+pub struct EditorStylesRestored {
+    pub report: sidle_core::library::editor::RestoreReport,
+    pub members: Vec<text_editor::MemberInfo>,
+    pub toc: Option<EditorToc>,
+    pub findings: Vec<text_editor::FindingInfo>,
+}
+
+#[tauri::command]
+pub async fn editor_style_candidates(
+    state: State<'_, AppState>,
+    book_id: i64,
+) -> Result<Vec<sidle_core::library::editor::Candidate>, String> {
+    let row = editor_row(&state, book_id).await?;
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let conn = db.blocking_lock();
+        sidle_core::library::editor::candidates(&conn, &row).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn editor_restore_styles(
+    state: State<'_, AppState>,
+    book_id: i64,
+    reference_id: i64,
+    force: bool,
+) -> Result<EditorStylesRestored, String> {
+    let row = editor_row(&state, book_id).await?;
+    let reference = editor_row(&state, reference_id).await?;
+    let db = state.db.clone();
+    let out = tokio::task::spawn_blocking(move || -> Result<EditorStylesRestored, String> {
+        let report = {
+            let conn = db.blocking_lock();
+            sidle_core::library::editor::restore(&conn, &row, &reference, true, force, None)
+                .map_err(|e| format!("{e:#}"))?
+        };
+        let session = text_editor::EpubSession::open(&row).map_err(|e| format!("{e:#}"))?;
+        let path = session.path().to_string();
+        Ok(EditorStylesRestored {
+            report,
+            members: session.members().map_err(|e| format!("{e:#}"))?,
+            toc: compute_toc(&path, SourceKind::Epub),
+            findings: session.validate().map_err(|e| format!("{e:#}"))?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if out.report.written {
+        let _ = state.queue.enqueue_reconvert(book_id).await;
+        crate::commands::reader::evict_reader(&state, book_id).await;
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn editor_glyph_plan(
+    state: State<'_, AppState>,
+    book_id: i64,
+) -> Result<text_editor::GlyphPlan, String> {
+    let row = editor_row(&state, book_id).await?;
+    tokio::task::spawn_blocking(move || text_editor::glyph_plan(&row).map_err(|e| format!("{e:#}")))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(Serialize)]
+pub struct EditorFontsEmbedded {
+    pub report: text_editor::EmbedReport,
+    pub members: Vec<text_editor::MemberInfo>,
+    pub toc: Option<EditorToc>,
+    pub findings: Vec<text_editor::FindingInfo>,
+}
+
+#[tauri::command]
+pub async fn editor_embed_fonts(
+    state: State<'_, AppState>,
+    book_id: i64,
+) -> Result<EditorFontsEmbedded, String> {
+    let row = editor_row(&state, book_id).await?;
+    let db = state.db.clone();
+    let out = tokio::task::spawn_blocking(move || -> Result<EditorFontsEmbedded, String> {
+        let report = {
+            let conn = db.blocking_lock();
+            text_editor::embed_fonts(&conn, &row, true, None).map_err(|e| format!("{e:#}"))?
+        };
+        let session = text_editor::EpubSession::open(&row).map_err(|e| format!("{e:#}"))?;
+        let path = session.path().to_string();
+        Ok(EditorFontsEmbedded {
+            report,
+            members: session.members().map_err(|e| format!("{e:#}"))?,
+            toc: compute_toc(&path, SourceKind::Epub),
+            findings: session.validate().map_err(|e| format!("{e:#}"))?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    if out.report.written {
+        let _ = state.queue.enqueue_reconvert(book_id).await;
+        crate::commands::reader::evict_reader(&state, book_id).await;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1646,61 +1752,4 @@ mod tests {
         assert_eq!(sanitize_filename("图片"), "image");
         assert_eq!(sanitize_filename(""), "image");
     }
-}
-
-#[derive(Serialize)]
-pub struct EditorStylesRestored {
-    pub report: sidle_core::library::editor::RestoreReport,
-    pub members: Vec<text_editor::MemberInfo>,
-    pub toc: Option<EditorToc>,
-    pub findings: Vec<text_editor::FindingInfo>,
-}
-
-#[tauri::command]
-pub async fn editor_style_candidates(
-    state: State<'_, AppState>,
-    book_id: i64,
-) -> Result<Vec<sidle_core::library::editor::Candidate>, String> {
-    let row = editor_row(&state, book_id).await?;
-    let db = state.db.clone();
-    tokio::task::spawn_blocking(move || {
-        let conn = db.blocking_lock();
-        sidle_core::library::editor::candidates(&conn, &row).map_err(|e| format!("{e:#}"))
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-pub async fn editor_restore_styles(
-    state: State<'_, AppState>,
-    book_id: i64,
-    reference_id: i64,
-    force: bool,
-) -> Result<EditorStylesRestored, String> {
-    let row = editor_row(&state, book_id).await?;
-    let reference = editor_row(&state, reference_id).await?;
-    let db = state.db.clone();
-    let out = tokio::task::spawn_blocking(move || -> Result<EditorStylesRestored, String> {
-        let report = {
-            let conn = db.blocking_lock();
-            sidle_core::library::editor::restore(&conn, &row, &reference, true, force, None)
-                .map_err(|e| format!("{e:#}"))?
-        };
-        let session = text_editor::EpubSession::open(&row).map_err(|e| format!("{e:#}"))?;
-        let path = session.path().to_string();
-        Ok(EditorStylesRestored {
-            report,
-            members: session.members().map_err(|e| format!("{e:#}"))?,
-            toc: compute_toc(&path, SourceKind::Epub),
-            findings: session.validate().map_err(|e| format!("{e:#}"))?,
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    if out.report.written {
-        let _ = state.queue.enqueue_reconvert(book_id).await;
-        crate::commands::reader::evict_reader(&state, book_id).await;
-    }
-    Ok(out)
 }

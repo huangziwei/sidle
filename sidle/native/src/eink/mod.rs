@@ -9,5 +9,3 @@ pub mod input;
 pub mod keysym;
 pub mod screenshot;
 pub mod touch;
-pub mod x11poc;
-pub mod xprobe;

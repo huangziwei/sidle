@@ -106,6 +106,17 @@ image = { version = "0.25", default-features = false, features = [
     "jpeg",
 ] }
 
+# OpenType faces for `font`: `ttf-parser` reads tables, cmaps, layout lookups
+# and colour bitmaps; `rustybuzz` shapes a colour face's sequences (GSUB or
+# `morx`) to find the glyph each one ligates to.
+ttf-parser = "0.25"
+rustybuzz = "0.20"
+
+# Grapheme clusters and emoji properties, for the characters a reader draws:
+# `text` rules and the EPUB glyph scan.
+unicode-segmentation = "1"
+unicode-properties = { version = "0.1", default-features = false, features = ["emoji", "general-category"] }
+
 # Ion binary format parsing for KFX dump tool
 ion-rs = { version = "1.0.0-rc.11", features = ["experimental-reader-writer"], optional = true }
 

@@ -134,6 +134,8 @@ pub fn run() {
             commands::editor::editor_text_validate,
             commands::editor::editor_style_candidates,
             commands::editor::editor_restore_styles,
+            commands::editor::editor_glyph_plan,
+            commands::editor::editor_embed_fonts,
             commands::reader::reader_open,
             commands::reader::reader_fetch_resources,
             commands::reader::reader_fetch_sections,

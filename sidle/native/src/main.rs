@@ -120,17 +120,6 @@ fn main() {
         println!("sidle {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    // `--probe-x` and `--x11-poc` bypass the framebuffer and config setup below.
-    if std::env::args().any(|a| a == "--probe-x") {
-        let r = eink::xprobe::run_logged();
-        log(format!("xprobe done: {r:?}"));
-        return;
-    }
-    if std::env::args().any(|a| a == "--x11-poc") {
-        let r = eink::x11poc::run(log);
-        log(format!("x11poc done: {r:?}"));
-        return;
-    }
     // `--update`: [`run_update`] as a standalone launch.
     if std::env::args().any(|a| a == "--update") {
         let result = run_update();

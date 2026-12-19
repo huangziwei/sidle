@@ -10,6 +10,7 @@ pub mod context;
 pub mod cover;
 pub mod cover_extract;
 pub mod cover_replace;
+pub mod device_glyphs;
 pub mod diff;
 pub mod error;
 pub mod fragment;
