@@ -1,12 +1,10 @@
-//! The characters a Kindle draws with faces of its own.
-//!
-//! [`RANGES`] holds the code points that every one of the Kindle Scribe,
-//! Colorsoft and Oasis firmware maps to a glyph in the faces it ships, system
-//! faces and language packs together. None of those faces is a colour emoji
-//! face, so a cluster asking for emoji presentation is never drawn as one.
+//! The characters a Kindle draws with faces of its own: [`RANGES`] holds the code points every
+//! one of the Kindle Scribe, Colorsoft and Oasis firmware maps to a glyph in its system faces and
+//! language packs, none of them a colour emoji face.
 
 use std::cmp::Ordering;
 
+use crate::font::{Face, Outlines};
 use crate::text::{draws_nothing, is_emoji_presentation};
 
 /// Whether a Kindle face maps `c` to a glyph.
@@ -33,6 +31,22 @@ pub fn draws_cluster(cluster: &str) -> bool {
         && cluster
             .chars()
             .all(|c| c.is_whitespace() || draws_nothing(c) || draws(c))
+}
+
+/// Whether a Kindle draws text set in `face`: `face` has outlines and no colour bitmaps, the
+/// bitmaps of an embedded face going unread on a Kindle.
+pub fn draws_with(face: &Face) -> bool {
+    face.outlines() != Outlines::None && !face.has_color_bitmaps()
+}
+
+/// Whether a Kindle draws anything from the font file `data`: false when
+/// every face it holds is one [`draws_with`] rejects, true when it holds a face
+/// [`draws_with`] accepts or no face [`Face::parse`] reads.
+pub fn draws_from(data: &[u8]) -> bool {
+    let mut faces = (0..Face::count(data))
+        .filter_map(|i| Face::parse(data, i))
+        .peekable();
+    faces.peek().is_none() || faces.any(|face| draws_with(&face))
 }
 
 /// Inclusive code point ranges, ascending and disjoint.

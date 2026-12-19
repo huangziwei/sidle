@@ -35,7 +35,7 @@ fn require_editable_source(row: &BookRow) -> Result<(SourceKind, String), String
     source::of(row).map_err(|e| format!("{e:#}"))
 }
 
-/// Which editor panels an editable source can back; the rail follows it.
+/// Which editor panels an editable source can back.
 fn editor_panels(kind: SourceKind) -> Vec<String> {
     let mut panels: Vec<String> = ["metadata", "toc", "cover", "images"]
         .into_iter()
@@ -89,18 +89,18 @@ pub struct EditorToc {
 pub struct EditorMetadata {
     pub title: String,
     pub author: String,
-    /// Every credit with its roles; the panel lists those beside the authors.
+    /// Every credit with its roles.
     pub credits: Vec<crate::library::credits::Credit>,
     pub language: String,
     pub publisher: Option<String>,
     pub published_at: Option<String>,
-    /// The catalogue ASIN, editable; it fetches the colour cover and stays in the row.
+    /// The catalogue ASIN, editable, kept in the row: the colour cover's catalogue key.
     pub amazon_asin: Option<String>,
     /// The identity the file carries as both `ASIN` and `content_id`; read-only.
     pub content_id: Option<String>,
 }
 
-/// The editor's opening snapshot for one book — what the shell renders from.
+/// The editor's opening snapshot for one book.
 #[derive(Serialize)]
 pub struct EditorOpen {
     pub book_id: i64,
@@ -133,8 +133,8 @@ pub async fn editor_open(state: State<'_, AppState>, book_id: i64) -> Result<Edi
         None => Vec::new(),
     };
 
-    // TOC verdict from the *source* bytes. Off the async thread — it's a full
-    // container/zip/PDF parse.
+    // TOC verdict from the *source* bytes: a full container/zip/PDF parse, off
+    // the async thread.
     let toc = match source {
         Some((kind, path)) => tokio::task::spawn_blocking(move || compute_toc(&path, kind))
             .await
@@ -217,8 +217,6 @@ pub async fn editor_save_metadata(
     crate::commands::library::apply_metadata_patch(&app, &state, book_id, patch).await
 }
 
-// --- cover (PDF) ----------------------------------------------------------
-
 /// Give a PDF-source book a cover page: the PDF analog of `library_set_cover`.
 #[tauri::command]
 pub async fn editor_set_pdf_cover(
@@ -272,8 +270,8 @@ pub async fn editor_set_pdf_cover(
     };
     commit_edited_source(&state, book_id, kind, &path, new_bytes).await?;
 
-    // 2) Point the library at the same image; the tile shows it before the
-    //    reconvert renders the page.
+    // 2) Point the library at the same image, shown before the reconvert
+    //    renders the page.
     let out = state.paths.cover(&row.sha256, ext);
     std::fs::write(&out, &image).map_err(|e| format!("write {}: {e}", out.display()))?;
     let out_str = out.to_string_lossy().to_string();
@@ -308,12 +306,10 @@ pub async fn editor_set_pdf_cover(
 #[derive(Serialize, Deserialize, Clone)]
 pub struct TocEntryDto {
     pub label: String,
-    /// KFX target — the `$155` element id; `0` for an EPUB entry, which targets
-    /// by `href`.
+    /// KFX target: the `$155` element id; `0` for an EPUB entry, which targets by `href`.
     #[serde(default)]
     pub eid: i64,
-    /// EPUB target — an absolute zip-path href (e.g. `"OEBPS/c1.xhtml#ch1"`);
-    /// empty for a KFX entry.
+    /// EPUB target: an absolute zip-path href (`"OEBPS/c1.xhtml#ch1"`); empty for a KFX entry.
     #[serde(default)]
     pub href: String,
     /// PDF target — a 1-based page number.
@@ -344,8 +340,7 @@ impl TocEntryDto {
         }
     }
 
-    /// A PDF outline item → the read-only "currently declared" DTO. The page it
-    /// jumps to goes in the label; this side has no page input.
+    /// A PDF outline item → the read-only "currently declared" DTO, its page in the label.
     fn declared_pdf(e: &PdfOutlineItem) -> Self {
         Self {
             label: format!("{} — p.{}", e.title, e.page_index + 1),
@@ -379,8 +374,7 @@ impl TocEntryDto {
         }
     }
 
-    /// PDF outline item → wire DTO. `page_index` is 0-based; the panel shows and
-    /// edits 1-based page numbers.
+    /// PDF outline item → wire DTO, the 0-based `page_index` as the 1-based `page`.
     fn from_pdf(e: &PdfOutlineItem) -> Self {
         Self {
             label: e.title.clone(),
@@ -391,9 +385,8 @@ impl TocEntryDto {
         }
     }
 
-    /// Wire DTO → `PdfOutlineItem` for `pdf::toc_repair::set_toc`. A `page` of 0
-    /// (unset by the panel) clamps to page 1; the primitive rejects a page past
-    /// the last one and names the entry.
+    /// Wire DTO → `PdfOutlineItem` for `pdf::toc_repair::set_toc`. A `page` of 0 clamps to
+    /// page 1; `set_toc` rejects a page past the last one, naming the entry.
     fn into_pdf(self) -> PdfOutlineItem {
         PdfOutlineItem {
             title: self.label.trim().to_string(),
@@ -520,8 +513,7 @@ pub async fn editor_repair_toc(
         match kind {
             SourceKind::Kfx => toc_repair::repair_toc(&bytes).map_err(|e| e.to_string()),
             SourceKind::Epub => epub_toc::repair_toc(&bytes).map_err(|e| e.to_string()),
-            // No PDF proposer exists; the panel hides the button via
-            // `EditorTocDetail::can_auto_repair`.
+            // No PDF proposer exists; `EditorTocDetail::can_auto_repair` is false for a PDF.
             SourceKind::Pdf => Err(
                 "a PDF's table of contents can't be derived automatically — add \
                  the entries by hand"
@@ -541,8 +533,6 @@ pub async fn editor_repair_toc(
         .await
         .map_err(|e| e.to_string())?
 }
-
-// --- reading order (spine) --------------------------------------------------
 
 /// One spine document as the reading-order panel lists it.
 #[derive(Serialize, Deserialize, Clone)]
@@ -575,8 +565,7 @@ pub struct EditorSpineDetail {
     pub proposed: Vec<SpineDocDto>,
 }
 
-/// Read the reading-order panel state. EPUB-only; the rail offers the panel
-/// for an EPUB source ([`editor_panels`]).
+/// Read the reading-order panel state, EPUB only ([`editor_panels`]).
 #[tauri::command]
 pub async fn editor_spine(
     state: State<'_, AppState>,
@@ -670,11 +659,8 @@ fn read_spine_detail(source_path: &str, kind: SourceKind) -> Result<EditorSpineD
     })
 }
 
-// --- images ---------------------------------------------------------------
-
-/// One embedded image for the Images panel (KFX/EPUB): identity + dimensions +
-/// an on-disk preview copy the webview loads through the asset protocol. The
-/// panel offers extract/export only; an image cannot be *replaced* through it.
+/// One embedded image for the Images panel (KFX/EPUB): identity, dimensions and an on-disk
+/// preview copy the webview loads through the asset protocol.
 #[derive(Serialize)]
 pub struct EditorImage {
     /// Position in the source's sorted image list, the key [`editor_export_image`] takes.
@@ -835,8 +821,7 @@ fn extract_images(source_path: &str, kind: SourceKind) -> Result<Vec<RawImage>, 
                 bytes: i.bytes,
             })
             .collect(),
-        // A PDF's pages are its images; the panel takes [`editor_pdf_pages`]
-        // and never calls this arm.
+        // A PDF's pages are its images, listed by [`editor_pdf_pages`].
         SourceKind::Pdf => {
             return Err("a PDF's images are its pages — export them instead".to_string());
         }
@@ -886,10 +871,7 @@ fn extract_images_with_previews(
     Ok(out)
 }
 
-// --- PDF page export ------------------------------------------------------
-
-/// One page offered for export. Sizes are in PDF points (`/Rotate` applied);
-/// the panel lays out an aspect-correct card from them.
+/// One page offered for export, its sizes in PDF points (`/Rotate` applied).
 #[derive(Serialize)]
 pub struct EditorPdfPage {
     /// 1-based page number — the handle [`editor_export_pdf_page`] takes.
@@ -898,8 +880,8 @@ pub struct EditorPdfPage {
     pub height_pt: f32,
 }
 
-/// List a PDF's pages for the Images panel. Thumbnails are not rendered here;
-/// the panel asks `reader_pdf_page` for each one as its card scrolls into view.
+/// List a PDF's pages for the Images panel, without thumbnails (`reader_pdf_page` renders
+/// each one).
 #[tauri::command]
 pub async fn editor_pdf_pages(
     state: State<'_, AppState>,
@@ -1143,7 +1125,7 @@ fn count_outline(items: &[PdfOutlineItem]) -> usize {
 fn read_toc_detail(source_path: &str, kind: SourceKind) -> Result<EditorTocDetail, String> {
     let bytes = std::fs::read(source_path).map_err(|e| format!("read {source_path}: {e}"))?;
 
-    // PDF: no proposer; the panel starts from the existing outline, or blank.
+    // PDF: no proposer; `proposed` is the existing outline, or blank.
     if kind == SourceKind::Pdf {
         let (summary, outline, page_count) =
             pdf_toc_summary(&bytes).ok_or_else(|| "couldn't read the PDF".to_string())?;
@@ -1538,8 +1520,8 @@ mod tests {
         assert_eq!(export_width_px(342.7, 300), 1428);
     }
 
-    /// The rasterizer refuses a bitmap wider than a `u16`: an absurd page or DPI
-    /// is clamped, and a degenerate page renders a non-empty bitmap.
+    /// `export_width_px` clamps to `1..=20_000`: an absurd page or DPI stays in range, and a
+    /// degenerate page renders a non-empty bitmap.
     #[test]
     fn export_width_is_clamped_at_both_ends() {
         assert_eq!(
@@ -1590,8 +1572,8 @@ mod tests {
         }
     }
 
-    /// The PDF DTO boundary: the panel speaks 1-based page numbers, the primitive
-    /// speaks 0-based indices, and the tree survives a round-trip.
+    /// The PDF DTO boundary: `page` is 1-based, `page_index` 0-based, and the tree survives a
+    /// round-trip.
     #[test]
     fn pdf_toc_dto_roundtrips_page_numbers_and_nesting() {
         let outline = [PdfOutlineItem {
@@ -1636,8 +1618,8 @@ mod tests {
         assert_eq!(toc_verdict(99), "OK", "no ceiling above OK for a PDF");
     }
 
-    /// The panel's "Currently declared" side keeps the outline's nesting and
-    /// names the page each entry jumps to.
+    /// The "Currently declared" DTO keeps the outline's nesting and names the page each entry
+    /// jumps to.
     #[test]
     fn the_declared_pdf_outline_keeps_its_nesting_and_pages() {
         let outline = [PdfOutlineItem {

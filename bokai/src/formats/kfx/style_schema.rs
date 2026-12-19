@@ -191,6 +191,7 @@ pub enum IrField {
     BackgroundSizeX,
     BackgroundSizeY,
     VerticalAlign,
+    CellVerticalAlign,
     TextDecorationUnderline,
     TextDecorationStrikethrough,
     LetterSpacing,
@@ -587,7 +588,7 @@ impl StyleSchema {
             context: StyleContext::BlockOnly,
         });
 
-        // baseline_style: for inline super/sub positioning (text baseline shift)
+        // vertical-align → baseline_style, an inline box's place on its line.
         schema.register(StylePropertyRule {
             ir_key: "vertical-align",
             ir_field: Some(IrField::VerticalAlign),
@@ -595,15 +596,24 @@ impl StyleSchema {
             transform: ValueTransform::Map(vec![
                 ("super".into(), KfxValue::Symbol(KfxSymbol::Superscript)),
                 ("sub".into(), KfxValue::Symbol(KfxSymbol::Subscript)),
+                ("middle".into(), KfxValue::Symbol(KfxSymbol::Center)),
+                ("top".into(), KfxValue::Symbol(KfxSymbol::Top)),
+                ("bottom".into(), KfxValue::Symbol(KfxSymbol::Bottom)),
+                ("text-top".into(), KfxValue::Symbol(KfxSymbol::TextTop)),
+                (
+                    "text-bottom".into(),
+                    KfxValue::Symbol(KfxSymbol::TextBottom),
+                ),
                 ("baseline".into(), KfxValue::Symbol(KfxSymbol::TextBaseline)),
             ]),
             context: StyleContext::InlineSafe,
         });
 
-        // vertical-align → yj.vertical_align, for table cell alignment.
+        // A table cell's vertical-align → yj.vertical_align, the cell
+        // content's place in the row.
         schema.register(StylePropertyRule {
-            ir_key: "vertical-align",
-            ir_field: None,
+            ir_key: "yj-vertical-align",
+            ir_field: Some(IrField::CellVerticalAlign),
             kfx_symbol: KfxSymbol::YjVerticalAlign,
             transform: ValueTransform::Map(vec![
                 ("top".into(), KfxValue::Symbol(KfxSymbol::Top)),
@@ -1853,13 +1863,12 @@ pub fn extract_ir_field(
         .then(|| ir_style.background_position_y.to_css_string()),
         IrField::BackgroundSizeX => background_size_axis(ir_style, false),
         IrField::BackgroundSizeY => background_size_axis(ir_style, true),
-        IrField::VerticalAlign => {
-            if ir_style.vertical_align != ir_style::VerticalAlign::Baseline {
-                Some(ir_style.vertical_align.to_css_string())
-            } else {
-                None
-            }
-        }
+        IrField::VerticalAlign => (ir_style.display != ir_style::Display::TableCell
+            && ir_style.vertical_align != ir_style::VerticalAlign::Baseline)
+            .then(|| ir_style.vertical_align.to_css_string()),
+        IrField::CellVerticalAlign => (ir_style.display == ir_style::Display::TableCell
+            && ir_style.vertical_align != ir_style::VerticalAlign::Baseline)
+            .then(|| ir_style.vertical_align.to_css_string()),
         IrField::TextDecorationUnderline => {
             if ir_style.text_decoration_underline {
                 Some("underline".to_string())
@@ -2477,7 +2486,7 @@ pub fn apply_ir_field(ir_style: &mut ir_style::ComputedStyle, field: IrField, cs
                 ir_style.background_position_y = len;
             }
         }
-        IrField::VerticalAlign => {
+        IrField::VerticalAlign | IrField::CellVerticalAlign => {
             if let Some(va) = ir_style::VerticalAlign::from_css(css_value) {
                 ir_style.vertical_align = va;
             }
@@ -4307,32 +4316,56 @@ mod tests {
     }
 
     #[test]
-    fn test_vertical_align_multiple_rules() {
+    fn inline_boxes_and_table_cells_take_different_vertical_alignments() {
+        use crate::style::{ComputedStyle, Display, VerticalAlign};
+
         let schema = StyleSchema::standard();
+        let inline = schema.get("vertical-align").unwrap();
+        assert_eq!(inline.len(), 1);
+        assert_eq!(inline[0].kfx_symbol, KfxSymbol::BaselineStyle);
+        for (css, symbol) in [
+            ("super", KfxSymbol::Superscript),
+            ("sub", KfxSymbol::Subscript),
+            ("middle", KfxSymbol::Center),
+            ("top", KfxSymbol::Top),
+            ("bottom", KfxSymbol::Bottom),
+            ("text-top", KfxSymbol::TextTop),
+            ("text-bottom", KfxSymbol::TextBottom),
+        ] {
+            assert_eq!(
+                inline[0].transform.apply(css),
+                Some(KfxValue::Symbol(symbol)),
+                "{css}"
+            );
+        }
+        let cell = schema.get("yj-vertical-align").unwrap();
+        assert_eq!(cell[0].kfx_symbol, KfxSymbol::YjVerticalAlign);
+        assert_eq!(cell[0].transform.apply("text-bottom"), None);
 
-        let rules = schema.get("vertical-align").unwrap();
-        assert_eq!(rules.len(), 2);
-
-        let symbols: Vec<_> = rules.iter().map(|r| r.kfx_symbol).collect();
-        assert!(symbols.contains(&KfxSymbol::BaselineStyle));
-        assert!(symbols.contains(&KfxSymbol::YjVerticalAlign));
-
-        let super_results: Vec<_> = rules
-            .iter()
-            .filter_map(|r| r.transform.apply("super"))
-            .collect();
-        assert_eq!(super_results.len(), 1);
-        assert!(matches!(
-            super_results[0],
-            KfxValue::Symbol(KfxSymbol::Superscript)
-        ));
-
-        let top_results: Vec<_> = rules
-            .iter()
-            .filter_map(|r| r.transform.apply("top"))
-            .collect();
-        assert_eq!(top_results.len(), 1);
-        assert!(matches!(top_results[0], KfxValue::Symbol(KfxSymbol::Top)));
+        let mode = ir_style::WritingMode::default();
+        let image = ComputedStyle {
+            display: Display::Inline,
+            vertical_align: VerticalAlign::TextBottom,
+            ..ComputedStyle::default()
+        };
+        assert_eq!(
+            extract_ir_field(&image, IrField::VerticalAlign, mode).as_deref(),
+            Some("text-bottom")
+        );
+        assert_eq!(
+            extract_ir_field(&image, IrField::CellVerticalAlign, mode),
+            None
+        );
+        let td = ComputedStyle {
+            display: Display::TableCell,
+            vertical_align: VerticalAlign::Middle,
+            ..ComputedStyle::default()
+        };
+        assert_eq!(extract_ir_field(&td, IrField::VerticalAlign, mode), None);
+        assert_eq!(
+            extract_ir_field(&td, IrField::CellVerticalAlign, mode).as_deref(),
+            Some("middle")
+        );
     }
 
     #[test]

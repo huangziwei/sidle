@@ -20,9 +20,7 @@ use std::collections::HashMap;
 struct TokenizeContext<'a> {
     symbols: &'a SymbolTable,
     anchors: Option<&'a HashMap<String, String>>,
-    /// `ruby_name` (e.g. "b_ruby_0") → its `ruby_content` annotation texts, in
-    /// order: a style event's `ruby_name` and `ruby_id` resolve to
-    /// `ruby_index[name][ruby_id - 1]`.
+    /// `ruby_name` → its `ruby_content` annotation texts; `ruby_id` counts from 1.
     ruby_index: Option<&'a HashMap<String, Vec<String>>>,
 }
 
@@ -155,8 +153,8 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         .filter(|n| *n > 0)
         .map(|n| n as u32);
 
-    // §7.7 — `list_style` names the marker: an `<ol>` for one
-    // `list_style_numbers_items` accepts, or for a stated `list_start_offset`.
+    // `list_style` names the marker: an `<ol>` for one `list_style_numbers_items`
+    // accepts, or for a stated `list_start_offset`.
     if matches!(role, Role::OrderedList | Role::UnorderedList) {
         let style = get_field(fields, sym!(ListStyle))
             .and_then(|v| ctx.symbols.text_of(v))
@@ -209,9 +207,8 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
     let style_name =
         get_field(fields, sym!(Style)).and_then(|v| resolve_symbol_or_string(v, ctx.symbols));
 
-    // The element's own convertible properties (writing-mode resets,
-    // per-image sizing, …) — the inline half of its styling, alongside the
-    // named `$style` above.
+    // `inline_style`: the element's own convertible properties (writing-mode
+    // resets, per-image sizing, …), beside its named `$style`.
     let inline_style =
         crate::formats::kfx::yj_properties::convert_yj_properties(fields, ctx.symbols).items;
 
@@ -220,8 +217,8 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         .and_then(|v| v.as_symbol())
         .is_some_and(|s| s == sym!(Inline));
 
-    // Element-side `$761 layout_hints` / `$790 heading_level` — merged with
-    // the named style's hints by the IR builder to settle the role.
+    // `layout_hints` / `heading_level` from the element's own fields, merged with
+    // its named style's hints to settle the role.
     let (layout_hints, heading_level) =
         crate::formats::kfx::yj_properties::layout_hints_from_element_fields(fields);
 
@@ -261,7 +258,7 @@ fn tokenize_content_item(item: &IonValue, ctx: &TokenizeContext, stream: &mut To
         is_image: kfx_type_id == KfxSymbol::Image as u32,
         layout_hints,
         heading_level,
-        // Importing from KFX: the element's own `$155 id` is its source id.
+        // `source_element`: the element's own `$155 id`.
         source_element: id,
         word_boundaries,
         column_span,
@@ -400,8 +397,8 @@ fn get_semantic_type_annotation(
     fields: &[(u64, IonValue)],
     symbols: &SymbolTable,
 ) -> Option<String> {
-    // The field ID of "yj.semantics.type" among the local symbols,
-    // `local_symbol_id` applying the container's declared base.
+    // `field_id`: "yj.semantics.type" among the local symbols, `local_symbol_id`
+    // applying the container's declared base.
     let field_id = symbols.local_symbol_id("yj.semantics.type")?;
     get_field(fields, field_id).and_then(|v| resolve_symbol_or_string(v, symbols))
 }
@@ -590,8 +587,6 @@ where
     result
 }
 
-// Token Stream → IR (Stack-based builder)
-
 /// Pending style_events of an open interleave element, whose text arrives as
 /// bare-string runs in `content_list`. `cursor` holds the event-offset
 /// position: a run advances it by its char count, a child element by one.
@@ -711,16 +706,13 @@ where
     F: FnMut(&str, usize) -> Option<String>,
 {
     let mut chapter = Chapter::new();
-    // `stack`: (node, pending render-inline demotion, pending interleave
-    // events). `KfxToken::EndElement` runs the demotion over the finished
-    // subtree; `KfxToken::Text` applies the interleave events to its run.
+    // `stack`: (node, pending render-inline demotion, pending interleave events),
+    // the demotion run at `EndElement`, the events applied at `Text`.
     let mut stack: Vec<(NodeId, bool, Option<InterleaveEvents>)> =
         vec![(chapter.root(), false, None)];
-    // `eid_nodes`: every element's declared eid, in document order, for
-    // `stamp_offset_anchors`.
+    // `eid_nodes`: each element's declared eid, in order, for `stamp_offset_anchors`.
     let mut eid_nodes: Vec<(i64, NodeId)> = Vec::new();
-    // `interleave_roots`: elements whose text arrived as interleave runs, their
-    // offset anchors located by `locate_offset_event_space`.
+    // `interleave_roots`: elements of interleave runs, for `locate_offset_event_space`.
     let mut interleave_roots: std::collections::HashSet<NodeId> = std::collections::HashSet::new();
 
     for token in tokens {
@@ -848,7 +840,7 @@ where
                     apply_semantics_to_node(&mut chapter, node_id, &elem.semantics);
                 }
 
-                // Cell spans: the element's own field, else its named style's.
+                // `column_span`/`row_span`: the element's own field, else its named style's.
                 let (style_cols, style_rows) = elem
                     .style_name
                     .as_ref()
@@ -985,7 +977,7 @@ where
                 // `ElementStart.style_events` carries the spans.
             }
             KfxToken::InlineElement(_) => {
-                // Emitted only on export.
+                // `KfxToken::InlineElement`: an export-only token.
             }
         }
     }
@@ -1314,8 +1306,7 @@ fn locate_offset_in_event_space(chapter: &mut Chapter, node: NodeId, offset: i64
         Role::Ruby | Role::Link => descend_event_space(chapter, node, offset),
         Role::Inline => {
             if chapter.semantics.render_inline(node) {
-                // A demoted content_list child element (tate-chu-yoko run):
-                // one opaque position.
+                // `node`, a demoted `content_list` child (tate-chu-yoko run): one opaque position.
                 if offset == 0 {
                     return Located::Found(node);
                 }
@@ -1394,7 +1385,7 @@ fn locate_offset_in_ir(chapter: &mut Chapter, node: NodeId, mut offset: i64) -> 
             }
             Located::Remaining(offset - 1)
         }
-        // `<br>` contributes nothing (see the text-run rule above).
+        // `Role::Break` contributes nothing.
         Role::Break => Located::Remaining(offset),
         // `Role::Inline` whose own text starts at `offset` carries the id
         // itself; a demoted `render: inline` block descends.
@@ -1596,8 +1587,9 @@ fn kfx_style_to_ir(
     style
 }
 
-/// Build text nodes with inline spans applied. `symbols` resolves a style
-/// symbol id to its name and `styles` maps that name to KFX properties.
+/// Build text nodes with inline spans applied. `spans` may overlap: links partition the text,
+/// and a mark survives inside one link's range or gap and drops across both. `symbols` resolves
+/// a style symbol id to its name and `styles` maps that name to KFX properties.
 fn build_text_with_spans(
     chapter: &mut Chapter,
     parent: NodeId,
@@ -1606,8 +1598,6 @@ fn build_text_with_spans(
     symbols: &SymbolTable,
     styles: Styles<'_>,
 ) {
-    // `spans` may overlap: links partition the text and never nest, and a mark
-    // survives inside one link's range or gap and drops across both.
     let total_chars = text.chars().count();
     // `kept_links`: offset order, event order on ties, skipping one starting
     // inside the previous kept link or running past the text.
@@ -1663,8 +1653,8 @@ fn build_text_with_spans(
         .map(|(_, s)| s)
         .collect();
 
-    // `ruby_bounds` drops a mark starting inside a ruby's range; a mark
-    // containing the ruby nests it, and the `<rb>` slices come from the text.
+    // `ruby_bounds` drops a mark starting inside a ruby's range, keeping one
+    // that contains the whole ruby.
     let ruby_bounds: Vec<(usize, usize)> = spans
         .iter()
         .filter(|s| s.role == Role::Ruby)
@@ -1682,9 +1672,8 @@ fn build_text_with_spans(
         })
         .collect();
 
-    // Build a nested span tree: sort by offset, then length DESCENDING
-    // (enclosing spans first), which nests containment below; a link ties ahead
-    // of an equal-range mark (the mark renders inside the `<a>`).
+    // `sorted_spans`: offset order, longer first (enclosing spans first), a link
+    // ahead of an equal-range mark (the mark renders inside the `<a>`).
     let mut sorted_spans: Vec<_> = spans;
     sorted_spans.sort_by(|a, b| {
         a.offset
@@ -1761,9 +1750,8 @@ fn build_text_with_spans(
             char_pos = span_start;
         }
 
-        // Grouped ruby (`ruby_id_list`): one `<ruby>` holding interleaved
-        // base-slice / `<rt>` pairs, built whole with nothing nested inside,
-        // and the cursor jumps past the event's range.
+        // `span.ruby_pairs` (grouped ruby): one `<ruby>` of interleaved base-slice /
+        // `<rt>` pairs, built whole with nothing nested; `char_pos` jumps past it.
         if span.role == Role::Ruby && !span.ruby_pairs.is_empty() && span_end > span_start {
             let ruby_node = create_span_node(chapter, span);
             let (current_parent, _, _) = span_stack.last().unwrap();
@@ -1830,8 +1818,6 @@ fn char_to_byte_offset(text: &str, char_offset: usize) -> usize {
 fn resolve_symbol_or_string(value: &IonValue, symbols: &SymbolTable) -> Option<String> {
     symbols.text_of_opt(value).map(str::to_string)
 }
-
-// High-level API
 
 /// Parse a storyline and build its IR in one step. `anchors` resolves an
 /// external link's `anchor_name` → uri, `styles` a `style_name` → its
@@ -2028,7 +2014,7 @@ fn walk_node_for_export(
     // Build element start with semantics
     let mut elem = ElementStart::new(node.role);
     elem.node_id = Some(node_id);
-    // The id the source gave this element, handed back out by `claim_id`.
+    // `source_element`: the id the source gave this element, for `claim_id`.
     elem.source_element = chapter.semantics.source_element(node_id);
     // Carry the source's word segmentation back out; `IonBuilder::build`
     // re-emits it where it sums to the element's span.
@@ -2036,14 +2022,20 @@ fn walk_node_for_export(
         elem.word_boundaries = boundaries.to_vec();
     }
 
-    // Register the node's style: IR ComputedStyle → a deduplicated KFX style
-    // symbol, named after `class_hint` ("bold", "vrtl") over an `s<N>`.
-    let class_hint = chapter.semantics.class(node_id);
     // `spans`: a cell's span, carried in its style.
     let spans = cell_span_properties(chapter, node_id);
+    // `style_symbol`: the node's IR style as a deduplicated KFX style, named
+    // after `class_hint` ("bold", "vrtl") over an `s<N>`.
+    let class_hint = chapter.semantics.class(node_id);
     let style_symbol =
         ctx.register_style_id_with_extras(node.style, &chapter.styles, class_hint, &spans);
     elem.style_symbol = Some(style_symbol);
+    // `render_inline` sets an image sized in `em` or `rem` in a line, like a glyph.
+    elem.render_inline = node.role == Role::Image
+        && chapter
+            .styles
+            .get(node.style)
+            .is_some_and(|style| sized_by_font(style.width) || sized_by_font(style.height));
 
     // `needs_container_wrapper`: a bordered element other than a `Role::Rule`,
     // which draws its border bare.
@@ -2097,8 +2089,8 @@ fn walk_node_for_export(
         &export_ctx,
     );
 
-    // A `link_to` carries the anchor symbol its href reaches; an href that
-    // reaches nothing carries no link.
+    // `retain_mut` resolves each `link_to` to the anchor symbol its href reaches,
+    // dropping one that reaches nothing.
     kfx_attrs.retain_mut(|(field_id, value)| {
         if *field_id != sym!(LinkTo) {
             return true;
@@ -2115,7 +2107,7 @@ fn walk_node_for_export(
     // Store the transformed KFX attributes for tokens_to_ion
     elem.kfx_attrs = kfx_attrs;
 
-    // The element's own semantic map, beside the KFX attributes above.
+    // `set_semantic`: the element's own semantic map, beside its `kfx_attrs`.
     if let Some(href) = chapter.semantics.href(node_id) {
         elem.set_semantic(SemanticTarget::Href, href.to_string());
     }
@@ -2251,10 +2243,6 @@ fn collect_column_format(
         .collect()
 }
 
-// Inline flattening: nested Link/Inline/Text become flat KFX style_events over
-// disjoint text ranges, one per text leaf, each carrying its ancestors'
-// attributes.
-
 /// Active state during inline flattening - accumulated from ancestors.
 #[derive(Clone, Default)]
 struct InlineState {
@@ -2270,12 +2258,9 @@ struct InlineState {
     element_id: Option<String>,
     /// Active node ID (for anchor creation with GlobalNodeId)
     node_id: Option<NodeId>,
-    /// Source `class` attribute of the inline node owning the active style,
-    /// innermost wins: the registered style's name (`bold`, `tcy`) over an
-    /// `s<N>`.
+    /// The `class` of the node owning `style`, naming its KFX style (`bold`) over an `s<N>`.
     class_hint: Option<String>,
-    /// Ruby annotation text from a Ruby ancestor (the `<rt>` content), emitted
-    /// as a `ruby_name` + `ruby_id` style_event on each base segment.
+    /// The `<rt>` text of a Ruby ancestor, a `ruby_name` + `ruby_id` event on each base.
     ruby_annotation: Option<String>,
 }
 
@@ -2381,8 +2366,7 @@ fn flatten_inline_content(
             .or(state.element_id),
         // Node ID: track which node has the ID (for GlobalNodeId lookup)
         node_id: if has_id { Some(node_id) } else { state.node_id },
-        // Ruby annotation: set explicitly by the Role::Ruby arm below, and
-        // inherited by a nested Inline inside a Ruby down to its Text leaves.
+        // `ruby_annotation`: inherited here, set by the `Role::Ruby` arm below.
         ruby_annotation: state.ruby_annotation.clone(),
     };
 
@@ -2417,8 +2401,7 @@ fn flatten_inline_content(
             }
             segments.push(FlatSegment::Image { node_id });
         }
-        // `Role::RubyText`: read by the `Role::Ruby` arm as the annotation;
-        // outside a `<ruby>`, dropped.
+        // `Role::RubyText`: the annotation the `Role::Ruby` arm reads, else dropped.
         Role::RubyText => {}
         // Ruby: split children into (base_run, rt_run) pairs, each base
         // segment taking its rt's text as `ruby_annotation`, compound ruby too.
@@ -2511,15 +2494,13 @@ fn emit_flattened_segments(
         };
         match segment {
             FlatSegment::Image { node_id } => {
-                // Inline image leaf (e.g. gaiji inside `<ruby>`):
-                // `walk_node_for_export` registers its src, alt, style and
-                // resource as for a block image.
+                // `walk_node_for_export` registers an inline image (gaiji) like a block one.
                 walk_node_for_export(chapter, node_id, sch, ctx, stream);
             }
             FlatSegment::Marker { state } => push_anchor_marker(&state, stream),
             FlatSegment::Text { text, state } => {
-                // A vertical run whose style is `TextCombineUpright::All`
-                // (tate-chu-yoko): an element in the parent's flow.
+                // `TextCombineUpright::All` in a vertical run (tate-chu-yoko): an element
+                // in the parent's flow.
                 if state.link_to.is_none()
                     && state.ruby_annotation.is_none()
                     && vertical
@@ -2726,7 +2707,7 @@ fn emit_definition_list(
                     walk_node_for_export(chapter, dd_child, sch, ctx, stream);
                 }
 
-                i += 1; // Skip the dd, we've processed it
+                i += 1; // Skip the dd, emitted above.
             }
 
             // End the wrapper
@@ -2769,17 +2750,16 @@ fn emit_inline_content_flat(
 pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue {
     let mut stack: Vec<IonBuilder> = vec![IonBuilder::new()];
 
-    // Span stack: (start_byte_offset, SpanStart info)
+    // `span_stack`: (start character offset, `SpanStart`).
     let mut span_stack: Vec<(usize, SpanStart)> = Vec::new();
 
     for token in tokens {
         match token {
             KfxToken::StartElement(elem) => {
-                // A bordered leaf: a `type: container` around a nested `type:
-                // text`; one with block children takes the path below.
+                // `needs_container_wrapper` without `has_block_children`: a `type: container`
+                // around a nested `type: text`.
                 if elem.needs_container_wrapper && !elem.has_block_children {
-                    // `outer_fields`: a writing-mode keyed layout and the
-                    // semantic and style fields; the inner text holds the content.
+                    // `outer_fields`: layout, semantics, style; `inner_fields` hold the text.
                     let mut outer_fields = Vec::new();
 
                     // `outer_id` is fresh: the source's id goes to the inner
@@ -2899,7 +2879,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         }
                     }
 
-                    // A cell's spans go on the outer container, the cell box.
+                    // `push_structural_fields` puts a cell's spans on the outer box.
                     push_structural_fields(&mut outer_fields, elem);
 
                     // Push outer container builder
@@ -2934,12 +2914,12 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                     // Normal element path
                     let mut fields = Vec::new();
 
-                    // The source's own id where it stated one, else a fresh one
+                    // `container_id`: the source's own id where it stated one, else a fresh one
                     // past every source id.
                     let container_id = ctx.claim_id(elem.source_element);
                     fields.push((sym!(Id), IonValue::Int(container_id as i64)));
 
-                    // The content id a position_map entry resolves a nav target through.
+                    // `record_content_id`: the id a `position_map` entry resolves a nav target through.
                     ctx.record_content_id(container_id);
 
                     // Create chapter-start anchor with first content fragment ID (if pending)
@@ -2955,7 +2935,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                         }
                     }
 
-                    // Style reference - use per-element style if available, else default
+                    // `style_sym`: the element's own style, else the default.
                     let style_sym = match elem.style_symbol {
                         Some(sym) => sym,
                         None => ctx.cite_default_style(),
@@ -3076,6 +3056,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
 
                     let mut builder = IonBuilder::with_fields(fields, container_id);
                     builder.is_image = elem.role == Role::Image;
+                    builder.render_inline = elem.render_inline;
                     builder.word_boundaries = elem.word_boundaries.clone();
                     stack.push(builder);
                 }
@@ -3084,12 +3065,15 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                 if let Some(completed) = stack.pop() {
                     let is_inner = completed.is_inner_wrapper_text;
                     let inline_image = completed.is_image;
+                    let in_line = completed.render_inline;
                     if let Some(parent) = stack.last_mut() {
                         let built = completed.build(ctx);
                         if inline_image && parent.has_real_text_so_far() {
-                            // `absorb_inline_image` for an image closing inside a
-                            // text-bearing element (`（河出<img/>文庫）`), at its
-                            // own position in the parent's `content_list`.
+                            // `absorb_inline_image`: the image keeps its place amid text.
+                            parent.absorb_inline_image(built);
+                        } else if inline_image && in_line && parent.holds_only_images() {
+                            // `inline_leading_images`: earlier images share this one's line.
+                            parent.inline_leading_images();
                             parent.absorb_inline_image(built);
                         } else {
                             parent.add_child(built);
@@ -3113,7 +3097,7 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
                 }
             }
             KfxToken::StartSpan(span) => {
-                // Push the span onto the stack with current text offset
+                // `current_offset`: the span's start, in characters.
                 let current_offset = stack.last().map(|b| b.text_len()).unwrap_or(0);
 
                 // Create anchor for inline elements with IDs or that are link/TOC targets
@@ -3192,6 +3176,11 @@ pub fn tokens_to_ion(tokens: &TokenStream, ctx: &mut ExportContext) -> IonValue 
     }
 }
 
+/// True when `length` is relative to a font size (`em`, `rem`).
+fn sized_by_font(length: Length) -> bool {
+    matches!(length, Length::Em(_) | Length::Rem(_))
+}
+
 /// True when `value`, a built `content_list` child, is an image element
 /// struct (`type: image`).
 fn is_image_struct(value: &IonValue) -> bool {
@@ -3208,33 +3197,25 @@ struct IonBuilder {
     accumulated_text: String,
     /// Character count of accumulated text (for style event offsets)
     accumulated_char_count: usize,
-    /// UTF-8 byte count of the real text, for the location stride; an absorbed
-    /// inline element takes a character slot and no bytes.
+    /// UTF-8 bytes of the real text (location stride); an absorbed inline element adds none.
     accumulated_byte_count: usize,
     /// Collected style events for this element (inline spans)
     style_events: Vec<IonValue>,
     /// Container ID for this element (set during StartElement, used for length tracking)
     container_id: Option<u64>,
-    /// True if this is an inner text element inside a container wrapper.
-    /// EndElement for this builder takes an extra EndElement
-    /// to close the outer container.
+    /// True for the inner text of a container wrapper, whose EndElement closes the outer one too.
     is_inner_wrapper_text: bool,
-    /// For inner wrapper text elements, the outer container's ID: the one an
-    /// anchor inside the wrapped element targets.
+    /// The wrapper's outer container ID, which an anchor inside the wrapped element targets.
     outer_container_id: Option<u64>,
-    /// Completed inline-content runs in document order: bare text strings
-    /// interleaved with `render: inline` image structs. Non-empty once an
-    /// inline image splits the element's text, which `build` emits from.
+    /// Text strings and `render: inline` image structs, in order, once an image splits the text.
     inline_runs: Vec<IonValue>,
-    /// Positions of `inline_runs` held by nested elements, one apiece, in the
-    /// style_event offset space; `build` subtracts them from the recorded
-    /// length.
+    /// Positions nested elements hold in `inline_runs`, one apiece; `build` takes them off the length.
     inline_foreign_chars: usize,
-    /// True when this element is a plain (non-wrapped) image — lets
-    /// EndElement route it into a text-bearing parent's inline runs.
+    /// True for a plain (unwrapped) image: EndElement routes it into a text parent's inline runs.
     is_image: bool,
-    /// The source's `$696 word_boundary_list`, carried through from the IR; `build`
-    /// re-emits it where it sums to the element's span.
+    /// True for an image set in a line, text or none: EndElement routes it into the parent's runs.
+    render_inline: bool,
+    /// The source's `$696 word_boundary_list`, re-emitted by `build` where it sums to the span.
     word_boundaries: Vec<i64>,
 }
 
@@ -3253,6 +3234,7 @@ impl IonBuilder {
             inline_runs: Vec::new(),
             inline_foreign_chars: 0,
             is_image: false,
+            render_inline: false,
             word_boundaries: Vec::new(),
         }
     }
@@ -3271,6 +3253,7 @@ impl IonBuilder {
             inline_runs: Vec::new(),
             inline_foreign_chars: 0,
             is_image: false,
+            render_inline: false,
             word_boundaries: Vec::new(),
         }
     }
@@ -3282,14 +3265,8 @@ impl IonBuilder {
     /// Append text to this element's accumulated content, returning the
     /// character offset (not byte) where it starts.
     fn append_text(&mut self, text: &str) -> usize {
-        // Text after image-only children (`<p><img/>text…`): move those images
-        // into the inline interleave, in place.
-        if !self.children.is_empty() && self.children.iter().all(is_image_struct) {
-            let migrated: Vec<IonValue> = self.children.drain(..).collect();
-            for img in migrated {
-                self.absorb_inline_image(img);
-            }
-        }
+        // `inline_leading_images`: image-only children before this text join its line.
+        self.inline_leading_images();
         let offset = self.accumulated_char_count;
         self.accumulated_text.push_str(text);
         self.accumulated_char_count += text.chars().count();
@@ -3301,6 +3278,21 @@ impl IonBuilder {
     /// in-run image in place of appending it as a block child.
     fn has_real_text_so_far(&self) -> bool {
         !self.inline_runs.is_empty() || !self.accumulated_text.is_empty()
+    }
+
+    /// True when every one of `children` is an image, or `children` is empty.
+    fn holds_only_images(&self) -> bool {
+        self.children.iter().all(is_image_struct)
+    }
+
+    /// Move image-only children into the inline interleave, in place.
+    fn inline_leading_images(&mut self) {
+        if !self.children.is_empty() && self.holds_only_images() {
+            let migrated: Vec<IonValue> = self.children.drain(..).collect();
+            for img in migrated {
+                self.absorb_inline_image(img);
+            }
+        }
     }
 
     /// Absorb a nested element into the inline interleave: flush the pending text
@@ -3380,7 +3372,7 @@ impl IonBuilder {
 
     /// Finalize and build the Ion struct, creating content reference if text was accumulated.
     fn build(mut self, ctx: &mut ExportContext) -> IonValue {
-        // An element builder (with `fields`) builds a struct; the root, a list.
+        // `fields` non-empty: an element's struct; empty: the root's list.
         if !self.fields.is_empty() {
             // Record the content's length in characters, less
             // `inline_foreign_chars`: the slots inline elements fill under
@@ -3405,9 +3397,8 @@ impl IonBuilder {
             }
 
             if !self.inline_runs.is_empty() {
-                // Interleave shape (in-run images): bare strings and
-                // `render: inline` image structs mixed in `content_list`, no
-                // content entity, each image one character of offset space.
+                // `inline_runs`: bare strings and `render: inline` structs in `content_list`,
+                // no `content` entity, each struct one position of offset space.
                 if !self.accumulated_text.is_empty() {
                     self.inline_runs
                         .push(IonValue::String(std::mem::take(&mut self.accumulated_text)));
@@ -3425,8 +3416,8 @@ impl IonBuilder {
 
             let has_real_text = !self.accumulated_text.is_empty();
 
-            // §7.4 — `content` or `content_list`, never both: text beside
-            // block children goes in as a bare string ahead of them.
+            // `content` or `content_list`, never both: `has_real_text` beside `children`
+            // goes in as a bare string ahead of them.
             if has_real_text && !self.children.is_empty() {
                 if !self.style_events.is_empty() {
                     self.fields
@@ -3498,10 +3489,10 @@ mod tests {
 
     #[test]
     fn test_is_short_ascii_digit_run() {
-        // Chapter numbers / short counts → tate-chu-yoko candidates.
+        // `is_short_ascii_digit_run` accepts chapter numbers and short counts (tate-chu-yoko).
         assert!(is_short_ascii_digit_run("1"));
         assert!(is_short_ascii_digit_run("13"));
-        // Too long (years), non-digit, empty, or CJK → not combined.
+        // `is_short_ascii_digit_run` rejects years, non-digits, empty and CJK text.
         assert!(!is_short_ascii_digit_run("100"));
         assert!(!is_short_ascii_digit_run("1999"));
         assert!(!is_short_ascii_digit_run("1a"));
@@ -3610,12 +3601,12 @@ mod tests {
             out
         }
 
-        // Sums to the element's 5 characters — re-emitted verbatim.
+        // `[0, 2, 1, 2]` sums to the element's 5 characters: re-emitted verbatim.
         assert_eq!(emit(vec![0, 2, 1, 2]), Some(vec![0, 2, 1, 2]));
-        // Describes a longer or shorter run — dropped.
+        // `[0, 9]` and `[0, 1]` sum past or short of the span: dropped.
         assert_eq!(emit(vec![0, 9]), None);
         assert_eq!(emit(vec![0, 1]), None);
-        // No source list, nothing invented.
+        // `Vec::new()`: no list emitted.
         assert_eq!(emit(Vec::new()), None);
     }
 
@@ -3745,8 +3736,7 @@ mod tests {
             inline_style: Vec::new(),
             render_inline: false,
             is_image: false,
-            // A `$790` level alone never promotes; the "heading" hint
-            // accompanies it.
+            // `heading_level` alone promotes nothing; the "heading" hint goes with it.
             layout_hints: vec!["heading".to_string()],
             heading_level: Some("2".to_string()),
             source_element: None,
@@ -3822,25 +3812,24 @@ mod tests {
         let children: Vec<_> = chapter.children(para_id).collect();
         assert_eq!(children.len(), 3);
 
-        // First: plain text "Hello, "
+        // `children[0]`: plain text "Hello, "
         let first = chapter.node(children[0]).unwrap();
         assert_eq!(first.role, Role::Text);
         assert_eq!(chapter.text(first.text), "Hello, ");
 
-        // Second: link containing "world"
+        // `children[1]`: a link holding "world"
         let link = chapter.node(children[1]).unwrap();
         assert_eq!(link.role, Role::Link);
         assert_eq!(chapter.semantics.href(children[1]), Some("chapter2"));
 
-        // Third: plain text "!"
+        // `children[2]`: plain text "!"
         let last = chapter.node(children[2]).unwrap();
         assert_eq!(last.role, Role::Text);
         assert_eq!(chapter.text(last.text), "!");
     }
 
-    /// A paragraph whose text arrives as interleave runs (no content ref):
-    /// its style_events offset into the joined run space where the nested
-    /// child element counts ONE position, and apply to the runs they overlap.
+    /// Interleave runs (no content ref): `style_events` offset into the joined runs, a nested
+    /// element counting one position, and apply to the runs they overlap.
     #[test]
     fn test_interleave_style_events_apply_to_runs() {
         let mut stream = TokenStream::new();
@@ -4102,13 +4091,13 @@ mod tests {
         assert_eq!(char_to_byte_offset(text, 0), 0); // 'H'
         assert_eq!(char_to_byte_offset(text, 5), 5); // ' '
 
-        // `text`'s Greek run: char 6 at byte 6, three bytes a character, char 7
-        // at byte 9, char 14 (the space) at byte 23.
+        // `text`'s Greek run: 'ὑ' takes three bytes and the rest two each, putting
+        // char 7 at byte 9 and char 14 (the space) at byte 23.
         assert_eq!(char_to_byte_offset(text, 6), 6); // 'ὑ'
         assert_eq!(char_to_byte_offset(text, 7), 9); // 'π'
         assert_eq!(char_to_byte_offset(text, 14), 23); // ' ' after Greek
 
-        // Past end returns text.len()
+        // `100`, past the end, returns `text.len()`.
         assert_eq!(char_to_byte_offset(text, 100), text.len());
     }
 
@@ -4186,8 +4175,8 @@ mod tests {
 
     #[test]
     fn test_inline_image_interleaves_in_content_list() {
-        // `<p>（河出<img/>文庫）</p>` — the mid-run image lands BETWEEN the two
-        // text runs as a `render: inline` struct.
+        // `<p>（河出<img/>文庫）</p>`: the image struct, `render: inline`, between the
+        // two text runs.
         let mut chapter = Chapter::new();
 
         let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
@@ -4246,9 +4235,8 @@ mod tests {
 
     #[test]
     fn test_inline_image_counts_one_position_in_style_events() {
-        // `<p>pre<a href>link<img/>tail</a>post</p>` — the image occupies ONE
-        // character of offset space, and the link span after it starts one
-        // position later ("pre"=3, "link"=4, image=1 → tail at offset 8).
+        // `<p>pre<a href>link<img/>tail</a>post</p>`: one offset position for
+        // `<img/>`, "tail" at offset 8 ("pre" 3 + "link" 4 + 1).
         let mut chapter = Chapter::new();
 
         let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
@@ -4354,21 +4342,77 @@ mod tests {
     }
 
     #[test]
+    fn pictures_sized_in_ems_share_a_line_with_no_text() {
+        // `<p><img/><img/></p>` at 1em: two `render: inline` pictures in order; an
+        // unsized image alone in a paragraph stays a block.
+        let mut chapter = Chapter::new();
+        let glyph = chapter.styles.intern(ComputedStyle {
+            height: Length::Em(1.0),
+            ..ComputedStyle::default()
+        });
+
+        let line = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(chapter.root(), line);
+        for src in ["images/a.png", "images/b.png"] {
+            let mut img = Node::new(Role::Image);
+            img.style = glyph;
+            let img = chapter.alloc_node(img);
+            chapter.semantics.set_src(img, src);
+            chapter.append_child(line, img);
+        }
+        let plate = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(chapter.root(), plate);
+        let img = chapter.alloc_node(Node::new(Role::Image));
+        chapter.semantics.set_src(img, "images/plate.jpg");
+        chapter.append_child(plate, img);
+
+        let mut ctx = ExportContext::new();
+        let ion = build_storyline_ion(&chapter, &mut ctx);
+
+        let IonValue::List(elements) = ion else {
+            panic!("storyline root must be a list");
+        };
+        let Some(IonValue::List(pictures)) = struct_field(&elements[0], KfxSymbol::ContentList)
+        else {
+            panic!("the line must carry its pictures");
+        };
+        assert_eq!(pictures.len(), 2);
+        assert!(struct_field(&elements[0], KfxSymbol::Content).is_none());
+        for picture in pictures {
+            assert!(has_symbol_field(picture, KfxSymbol::Type, KfxSymbol::Image));
+            assert!(has_symbol_field(
+                picture,
+                KfxSymbol::Render,
+                KfxSymbol::Inline
+            ));
+        }
+        let id = |picture: &IonValue| match struct_field(picture, KfxSymbol::Id) {
+            Some(IonValue::Int(id)) => *id,
+            other => panic!("a picture must carry its id, got {other:?}"),
+        };
+        assert!(id(&pictures[0]) < id(&pictures[1]), "in document order");
+
+        let Some(IonValue::List(block)) = struct_field(&elements[1], KfxSymbol::ContentList) else {
+            panic!("the plate's paragraph must carry the image");
+        };
+        assert!(struct_field(&block[0], KfxSymbol::Render).is_none());
+    }
+
+    #[test]
     fn test_captioned_figure_migrates_image_into_content_list() {
-        // `<div class="pic"><img/>caption</div>`: image first, caption after.
-        // The image migrates into the interleave, giving `content_list =
-        // [image(render: inline), "caption"]` and no `content` field.
+        // `<div class="pic"><img/>caption</div>`: `content_list = [image(render:
+        // inline), "caption"]` and no `content` field.
         let mut chapter = Chapter::new();
 
         let para_id = chapter.alloc_node(Node::new(Role::Paragraph));
         chapter.append_child(chapter.root(), para_id);
 
-        // Image child first — no preceding text.
+        // `img_id` first, no text before it.
         let img_id = chapter.alloc_node(Node::new(Role::Image));
         chapter.semantics.set_src(img_id, "images/figure.jpg");
         chapter.append_child(para_id, img_id);
 
-        // Caption text after the image.
+        // `caption` after `img_id`.
         let caption = chapter.append_text("図の説明");
         let mut cap = Node::new(Role::Text);
         cap.text = caption;
@@ -5284,7 +5328,7 @@ mod tests {
     #[test]
     fn test_needs_container_wrapper_border_style_none() {
         let mut style = ComputedStyle::default();
-        // A width with `BorderStyle::None` draws no border.
+        // `BorderStyle::None` at any width draws no border.
         style.border_style_top = BorderStyle::None;
         style.border_width_top = Length::Px(1.0);
         assert!(!needs_container_wrapper(&style));
@@ -5394,7 +5438,7 @@ mod tests {
             "Link should have Inline + Text children"
         );
 
-        // First child: Inline containing "1."
+        // `link_children[0]`: an Inline holding "1."
         let inline_id = link_children[0];
         let inline_node = chapter.node(inline_id).unwrap();
         assert_eq!(
@@ -5412,7 +5456,7 @@ mod tests {
         let inline_text = chapter.node(inline_children[0]).unwrap();
         assert_eq!(chapter.text(inline_text.text), "1.");
 
-        // Second child: Text " Easy Concurrency"
+        // `link_children[1]`: Text " Easy Concurrency"
         let text_id = link_children[1];
         let text_node = chapter.node(text_id).unwrap();
         assert_eq!(text_node.role, Role::Text);
@@ -5421,7 +5465,7 @@ mod tests {
 
     #[test]
     fn test_flatten_inline_content_produces_non_overlapping_segments() {
-        // `flatten_inline_content` over Link > Inline > Text("1.") + Text(" Easy"):
+        // `flatten_inline_content` over Link > Inline > Text("1.") + Text(" Easy Concurrency"):
         // two non-overlapping segments, each with its accumulated state.
 
         let mut chapter = Chapter::new();
@@ -5432,7 +5476,7 @@ mod tests {
         inline_computed.margin_top = Length::Px(10.0);
         let inline_style = chapter.styles.intern(inline_computed);
 
-        // Build tree: Link > Inline > Text("1.") + Text(" Easy")
+        // Build tree: Link > Inline > Text("1.") + Text(" Easy Concurrency")
         let text1_range = chapter.append_text("1.");
         let mut text1 = Node::new(Role::Text);
         text1.text = text1_range;
@@ -5463,7 +5507,7 @@ mod tests {
 
         assert_eq!(segments.len(), 2, "Should have 2 non-overlapping segments");
 
-        // First segment: "1." with Inline's style and Link's href
+        // `segments[0]`: "1." with the Inline's style and the Link's href
         let FlatSegment::Text { text, state } = &segments[0] else {
             panic!("First segment should be Text, got Image");
         };
@@ -5479,7 +5523,7 @@ mod tests {
             "First segment should have Inline's style (innermost wins)"
         );
 
-        // Second segment: " Easy Concurrency" with Link's style and Link's href
+        // `segments[1]`: " Easy Concurrency" with the Link's style and href
         let FlatSegment::Text { text, state } = &segments[1] else {
             panic!("Second segment should be Text, got Image");
         };
@@ -5529,9 +5573,8 @@ mod tests {
         );
     }
 
-    /// An empty `<a id=…>` between two runs marks a position inside the text
-    /// and adds nothing to it — the element's characters and every offset
-    /// after the anchor stay exactly as the source stated them.
+    /// An empty `<a id=…>` between two runs marks a position and adds no character: every
+    /// offset after it stays as the source stated it.
     #[test]
     fn an_empty_id_element_marks_a_position_without_adding_a_character() {
         let mut chapter = Chapter::new();
@@ -5577,8 +5620,7 @@ mod tests {
 
     #[test]
     fn test_flatten_plain_linked_image_emits_no_anchor_carrier() {
-        // Counterpart: an `<a href><img/></a>` with NO id is not an anchor
-        // target, and no zero-width carrier is emitted — just the image.
+        // `<a href><img/></a>` with no id: no zero-width carrier, the image alone.
         let mut chapter = Chapter::new();
 
         let img_id = chapter.alloc_node(Node::new(Role::Image));
@@ -5704,8 +5746,8 @@ mod tests {
         assert_eq!(offset, "からね".chars().count());
     }
 
-    /// §7.7 — `list_style` names the marker that decides the tag: the five
-    /// that number their items make an `<ol>`, the bullets a `<ul>`.
+    /// `list_style` names the marker that decides the tag: the five that number their items
+    /// make an `<ol>`, the bullets a `<ul>`.
     #[test]
     fn a_numbering_list_style_makes_an_ordered_list() {
         let symbols = shared_symbols();

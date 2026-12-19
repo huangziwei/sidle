@@ -1,7 +1,5 @@
 // Book editor: a full-screen surface over `#editor-view`, one panel per rail item.
 
-// --- text: highlighter, line stamps, search ------------------------------
-
 const NAME_START = /[A-Za-z_:À-￿]/;
 
 function langOf(path) {
@@ -360,8 +358,6 @@ function classAtCursor(text, pos) {
   return m ? m[1].trim().split(/\s+/)[0] || "" : "";
 }
 
-// --- text: computed-style inspector ---------------------------------------
-
 const INHERITED = new Set([
   "border-collapse", "border-spacing", "caption-side", "color", "cursor", "direction",
   "empty-cells", "font", "font-family", "font-feature-settings", "font-kerning", "font-size",
@@ -487,8 +483,6 @@ function inspect(el) {
   }
   return { nodes, computed };
 }
-
-// --- text: preview iframe -------------------------------------------------
 
 const XLINK = "http://www.w3.org/1999/xlink";
 const CSS_URL = /url\(\s*([^)]*?)\s*\)/gi;
@@ -743,8 +737,6 @@ function makePreview({ iframe, readBytes, readText, onClick }) {
     },
   };
 }
-
-// --- text panel -----------------------------------------------------------
 
 const GROUPS = [
   ["Text", ["text", "nav"]],
@@ -1512,7 +1504,7 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
     api.invoke("editor_glyph_plan", { bookId }).then((res) => {
       if (st.destroyed) return;
       plan.replaceChildren();
-      const how = { "color-strike": "in colour", subset: "subset", whole: "whole font" };
+      const how = { pictures: "pictures in the Kindle file", subset: "subset", whole: "whole font" };
       for (const face of res.faces) {
         const row = el("div", "tx-glyph-face");
         row.append(el("span", "tx-glyph-chars", face.clusters.map((c) => c.text).join(" ")));
@@ -1525,10 +1517,20 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
         row.append(el("span", "tx-finding-loc", "No font on this computer draws these"));
         plan.append(row);
       }
-      if (!res.faces.length && !res.unresolved.length) {
+      for (const font of res.inert) {
+        const row = el("div", "tx-glyph-face");
+        row.append(el("span", "tx-glyph-chars", font.split("/").pop()));
+        row.append(el("span", "tx-finding-loc", "Draws nothing on a Kindle · removed"));
+        plan.append(row);
+      }
+      if (!res.faces.length && !res.unresolved.length && !res.inert.length) {
         plan.append(el("span", "editor-muted", "Every character has a font."));
       }
-      go.disabled = !res.faces.length;
+      const fonts = res.faces.filter((f) => f.embedding !== "pictures").length;
+      if (!fonts && res.inert.length) {
+        go.textContent = res.inert.length === 1 ? "Remove the font" : "Remove the fonts";
+      }
+      go.disabled = !fonts && !res.inert.length;
     }).catch((err) => {
       plan.replaceChildren(el("span", "editor-muted", `Couldn't read this computer's fonts: ${err}`));
     });
@@ -1553,9 +1555,16 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
       return;
     }
     await adoptRewrite(res);
-    const fonts = res.report.embedded.length;
-    const chars = res.report.plan.faces.reduce((n, f) => n + f.clusters.length, 0);
-    toast(`Embedded ${fonts} font${fonts === 1 ? "" : "s"} for ${chars} character${chars === 1 ? "" : "s"} — regenerating the Kindle file…`);
+    const fonts = res.report.added.filter((m) => m.media_type !== "text/css").length;
+    const chars = res.report.plan.faces
+      .filter((f) => f.embedding !== "pictures")
+      .reduce((n, f) => n + f.clusters.length, 0);
+    const removed = res.report.removed.length;
+    const parts = [];
+    if (fonts) parts.push(`Embedded ${fonts} font${fonts === 1 ? "" : "s"} for ${chars} character${chars === 1 ? "" : "s"}`);
+    if (removed) parts.push(`removed ${removed} font${removed === 1 ? "" : "s"} that draw${removed === 1 ? "s" : ""} nothing on a Kindle`);
+    const said = parts.join("; ");
+    toast(`${said.charAt(0).toUpperCase()}${said.slice(1)} — regenerating the Kindle file…`);
   }
 
   function buildSearchTab() {
@@ -1790,20 +1799,15 @@ function mountTextPanel({ bookId, center, toast, onDirty, onSaved, showPanel }) 
   };
 }
 
-// --- editor shell ---------------------------------------------------------
-
 const $ = (sel) => document.querySelector(sel);
 const toast = (msg, isError) => window.showToast?.(msg, isError);
 
 let textPanel = null;
 
-// Live editor session, or null when closed. `open` snapshots the opening
-// values; Revert restores them and Save diffs against them.
+// Live editor session, or null when closed; `open` snapshots what Revert restores and Save diffs.
 let session = null;
 
 const view = () => $("#editor-view");
-
-// --- open / close ----------------------------------------------------------
 
 async function open(bookId) {
   if (!close()) return; // tear down any prior session, stopping where its edits are kept
@@ -1850,8 +1854,6 @@ function isOpen() {
   return !!session && !view().hidden;
 }
 
-// --- keyboard --------------------------------------------------------------
-
 let keyHandler = null;
 
 function installKeys() {
@@ -1874,8 +1876,6 @@ function removeKeys() {
     keyHandler = null;
   }
 }
-
-// --- left rail -------------------------------------------------------------
 
 // Enable the rail items `session.data.panels` names; every other item stays disabled.
 function configureRail() {
@@ -1953,8 +1953,6 @@ function selectPanel(panel) {
   }
 }
 
-// --- validate chip ---------------------------------------------------------
-
 function renderTocChip(toc) {
   const chip = $("#editor-toc-chip");
   if (!toc) {
@@ -1977,15 +1975,11 @@ function renderTocChip(toc) {
   chip.title = title;
 }
 
-// --- dirty state -----------------------------------------------------------
-
 function markDirty(dirty) {
   session.dirty = dirty;
   $("#editor-save").disabled = !dirty || !session.data.editable;
   $("#editor-revert").disabled = !dirty;
 }
-
-// --- metadata panel --------------------------------------------------------
 
 function renderMetadataPanel() {
   const m = session.data.metadata;
@@ -2054,7 +2048,7 @@ function renderMetadataPanel() {
 
   form.elements.title.value = m.title || "";
   form.elements.author.value = m.author || "";
-  // The other credits stay as they are on save; the library's editor sets their roles.
+  // The other credits stay as they are on save.
   const others = (m.credits || []).filter((c) => !window.isAuthorCredit(c));
   const othersHint = form.querySelector("#editor-other-credits");
   othersHint.hidden = others.length === 0;
@@ -2125,8 +2119,6 @@ async function saveMetadata() {
     save.disabled = !session.dirty;
   }
 }
-
-// --- cover panel -----------------------------------------------------------
 
 // The cover flow runs on the library's cover commands (`library_set_cover`, fetch, clear).
 async function renderCoverPanel() {
@@ -2277,11 +2269,8 @@ async function runCoverWrite(invoke) {
   buttons.forEach((b) => (b.disabled = false));
 }
 
-// --- images panel ----------------------------------------------------------
-
 // KFX and EPUB carry a list of embedded images. A PDF's pages are its images:
 // `renderPdfPagesPanel` shows a page grid to select from and export.
-
 async function renderImagesPanel() {
   if (session.data.format === "pdf") return renderPdfPagesPanel();
   const center = $("#editor-center");
@@ -2390,14 +2379,11 @@ async function exportAllImages() {
   }
 }
 
-// --- PDF pages panel -------------------------------------------------------
-
-// The PDF arm of Images: a grid of pages to select and export; thumbnails
-// load as their cards near the viewport.
-
 const PDF_EXPORT_DPI = [150, 300, 600];
 const PDF_THUMB_WIDTH = 200;
 
+// The PDF arm of Images: a grid of pages to select and export; thumbnails
+// load as their cards near the viewport.
 async function renderPdfPagesPanel() {
   const center = $("#editor-center");
   center.replaceChildren(el("div", "editor-panel editor-muted", "Reading pages…"));
@@ -2627,8 +2613,6 @@ async function exportSelectedPdfPages() {
     toast(`Couldn't export pages: ${err}`, true);
   }
 }
-
-// --- table-of-contents panel ----------------------------------------------
 
 // Tiny DOM builder — avoids innerHTML for anything carrying a book's own text
 // (chapter labels), which is untrusted.
@@ -2951,7 +2935,7 @@ function tocRow(node, depth, pageCount, ops) {
     page.value = String(node.page || 1);
     page.title = `Page this entry jumps to (1–${pageCount})`;
     page.addEventListener("input", () => {
-      // Clamp here: the writer rejects the whole TOC over one out-of-range page.
+      // Clamp here: one out-of-range page fails the whole TOC write.
       const n = Math.min(Math.max(parseInt(page.value, 10) || 1, 1), pageCount);
       node.page = n;
     });
@@ -3055,8 +3039,6 @@ async function runTocWrite(invoke) {
     buttons.forEach((b) => (b.disabled = false));
   }
 }
-
-// --- reading order (spine) panel -------------------------------------------
 
 async function renderSpinePanel() {
   const center = $("#editor-center");
@@ -3169,8 +3151,7 @@ function renderSpineList(focusIndex = -1) {
   );
   const apply = $("#spine-apply");
   if (apply) {
-    // The backend refuses an order the book declares; the button stays
-    // disabled for it.
+    // An order the book declares is refused on save; the button stays disabled for it.
     const current = (session.spineDetail.current || []).map((d) => d.idref);
     apply.disabled = order.every((d, i) => d.idref === current[i]);
     apply.title = apply.disabled
@@ -3237,8 +3218,6 @@ async function applySpine() {
   }
 }
 
-// --- panel dispatch --------------------------------------------------------
-
 function saveCurrentPanel() {
   if (session.panel === "metadata") return saveMetadata();
   if (session.panel === "text") return textPanel?.save();
@@ -3253,8 +3232,6 @@ function revertCurrentPanel() {
   }
   markDirty(false);
 }
-
-// --- wiring ----------------------------------------------------------------
 
 function wire() {
   $("#editor-close").addEventListener("click", () => close());

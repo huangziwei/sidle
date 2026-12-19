@@ -1,9 +1,6 @@
-//! In-place EPUB (OCF zip) editing. `EpubPackage` holds every member in
-//! memory; `tokens`, `attributes`, `offset_of` and `set_attr` read and edit
-//! XHTML source text; `members`, `add_manifest_item` and `remove_manifest_item`
-//! edit the OPF; `rename_class`, `remove_unused_css`, `beautify`,
-//! `split_document`, `merge_with_next` and `upgrade_to_epub3` are the
-//! whole-package operations, each returning `Changes`.
+//! In-place EPUB (OCF zip) editing: `EpubPackage` holds every member in
+//! memory, `tokens` and `set_attr` edit XHTML source text, `members` and
+//! `add_manifest_item` the OPF, and each whole-package operation returns `Changes`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Cursor, Read, Write};
@@ -97,7 +94,7 @@ impl EpubPackage {
 
     /// Replace an existing member's bytes in place, keeping its position and
     /// storage method. Returns `false` (changing nothing) if no member has that
-    /// name — use [`set`](Self::set) to upsert.
+    /// name; [`set`](Self::set) upserts.
     pub fn replace(&mut self, name: &str, data: Vec<u8>) -> bool {
         match self.entries.iter_mut().find(|e| e.name == name) {
             Some(e) => {
@@ -142,7 +139,7 @@ impl EpubPackage {
     }
 
     /// The OPF package document's zip path, read from `META-INF/container.xml`
-    /// (percent-decoded to the literal member name, matching the importer).
+    /// and percent-decoded to the literal member name.
     pub fn opf_path(&self) -> io::Result<String> {
         let container = self.get(CONTAINER_PATH).ok_or_else(|| {
             io::Error::new(
@@ -181,7 +178,7 @@ impl EpubPackage {
 
         for e in &self.entries {
             if e.name == MIMETYPE_NAME {
-                continue; // already emitted first
+                continue; // `MIMETYPE_NAME` leads the zip, written above
             }
             let opts = SimpleFileOptions::default().compression_method(writable_method(e.method));
             zip.start_file(&e.name, opts).map_err(io::Error::other)?;
@@ -258,9 +255,7 @@ fn writable_method(m: CompressionMethod) -> CompressionMethod {
     }
 }
 
-/// XML-escape text content (`&`, `<`, `>`) for emission into an OPF / nav / NCX.
-/// Shared by the EPUB surgical-write primitives ([`super::toc_repair`],
-/// [`super::metadata_edit`]).
+/// XML-escape text content (`&`, `<`, `>`) for an OPF, nav or NCX.
 pub(crate) fn escape_text(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1413,6 +1408,8 @@ fn strip_pseudo(selector: &str) -> String {
     out
 }
 
+/// `css` without `spans`. An item alone on its lines takes them along, and between two blank
+/// lines (or a blank line and the text's start or end) takes one of the blank lines too.
 fn cut(css: &str, spans: &[(usize, usize)]) -> String {
     let mut out = String::with_capacity(css.len());
     let mut pos = 0;
@@ -1422,26 +1419,40 @@ fn cut(css: &str, spans: &[(usize, usize)]) -> String {
         }
         let line_start = css[..start].rfind('\n').map_or(0, |i| i + 1);
         let alone = css[line_start..start].trim().is_empty();
-        let mut cut_end = end;
-        if alone {
-            let rest = &css[end..];
-            let trail = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-            if rest[trail..].starts_with("\r\n") {
-                cut_end = end + trail + 2;
-            } else if rest[trail..].starts_with('\n') {
-                cut_end = end + trail + 1;
+        let line_end = if alone { line_break(&css[end..]) } else { 0 };
+        if line_end == 0 {
+            out.push_str(&css[pos..start]);
+            pos = end;
+            continue;
+        }
+        out.push_str(&css[pos..line_start.max(pos)]);
+        let mut cut_end = end + line_end;
+        let blank_above = out.is_empty() || out.ends_with("\n\n") || out.ends_with("\n\r\n");
+        if blank_above {
+            let blank_below = line_break(&css[cut_end..]);
+            if blank_below > 0 {
+                cut_end += blank_below;
+            } else if cut_end == css.len() {
+                let blank = if out.ends_with("\r\n") { 2 } else { 1 };
+                out.truncate(out.len().saturating_sub(blank));
             }
         }
-        let cut_start = if alone && cut_end > end {
-            line_start.max(pos)
-        } else {
-            start
-        };
-        out.push_str(&css[pos..cut_start]);
         pos = cut_end;
     }
     out.push_str(&css[pos..]);
     out
+}
+
+/// The length of the spaces, tabs and line break opening `rest`; 0 when no line break follows.
+fn line_break(rest: &str) -> usize {
+    let indent = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    if rest[indent..].starts_with("\r\n") {
+        indent + 2
+    } else if rest[indent..].starts_with('\n') {
+        indent + 1
+    } else {
+        0
+    }
 }
 
 const INDENT: &str = "  ";
@@ -2852,8 +2863,7 @@ pub struct TextCluster {
 /// A face to embed in a book and the grapheme clusters it is to draw.
 #[derive(Debug, Clone)]
 pub struct FaceEmbed {
-    /// The family the face is declared under; renamed with a number when the
-    /// book's stylesheets already name it.
+    /// The family the face is declared under, numbered where the book's stylesheets name it.
     pub family: String,
     /// The member's file name, such as `NotoSansKhojki-Subset.ttf`.
     pub file_name: String,
@@ -2866,14 +2876,13 @@ pub struct FaceEmbed {
 /// Elements whose text is not body text, or which a `span` cannot enter.
 const NOT_BODY_TEXT: &[&str] = &["head", "script", "style", "svg", "math", "textarea"];
 
-/// The grapheme clusters of the spine's content documents that `drawn`
-/// rejects and that no face the book ships covers, in order of first
-/// appearance. Character references are resolved; attribute values and the
-/// text of `head`, `script`, `style`, `svg`, `math` and `textarea` are not
-/// read.
+/// The grapheme clusters of the spine's body text that `drawn` rejects and no face the book
+/// ships covers (only faces `face_draws` accepts), in order of first appearance. Character
+/// references count as their characters; attribute values and `NOT_BODY_TEXT` do not.
 pub fn uncovered_clusters(
     pkg: &EpubPackage,
     drawn: impl Fn(&str) -> bool,
+    face_draws: impl Fn(&crate::font::Face) -> bool,
 ) -> io::Result<Vec<TextCluster>> {
     let all = members(pkg)?;
     let fonts: Vec<&[u8]> = all
@@ -2887,6 +2896,7 @@ pub fn uncovered_clusters(
             (0..crate::font::Face::count(data))
                 .filter_map(move |i| crate::font::Face::parse(data, i))
         })
+        .filter(|face| face_draws(face))
         .collect();
     let mut verdicts: HashMap<String, bool> = HashMap::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -2894,9 +2904,15 @@ pub fn uncovered_clusters(
     for doc in content_documents(&all) {
         let text = member_text(pkg, &doc)?;
         for_each_cluster(&text, |cluster, _| {
-            let uncovered = *verdicts.entry(cluster.to_string()).or_insert_with(|| {
-                !drawn(cluster) && !faces.iter().any(|f| f.covers_cluster(cluster))
-            });
+            let uncovered = match verdicts.get(cluster) {
+                Some(&uncovered) => uncovered,
+                None => {
+                    let uncovered =
+                        !drawn(cluster) && !faces.iter().any(|f| f.covers_cluster(cluster));
+                    verdicts.insert(cluster.to_string(), uncovered);
+                    uncovered
+                }
+            };
             if !uncovered {
                 return;
             }
@@ -2921,18 +2937,89 @@ pub fn uncovered_clusters(
     Ok(out)
 }
 
-/// Embed `faces` in the book and pin every occurrence of their clusters to
-/// them.
-///
-/// Each occurrence of a face's clusters in a content document's body text is
-/// wrapped in a `span` of a class naming the face, adjacent occurrences in one
-/// span. Each face some occurrence reaches becomes a font member beside the
-/// book's other fonts (else in a `fonts` folder beside the package document),
-/// declared by an `@font-face` rule in a new stylesheet that every document
-/// given a span links. The class sets the family, normal weight and normal
-/// style as `!important`: no publisher rule displaces the face, and one face
-/// serves bold and italic text alike. A face none of whose clusters occur is
-/// not embedded.
+/// The book's font members whose data `draws` rejects.
+pub fn fonts_drawing_nothing(
+    pkg: &EpubPackage,
+    draws: impl Fn(&[u8]) -> bool,
+) -> io::Result<Vec<String>> {
+    Ok(members(pkg)?
+        .into_iter()
+        .filter(|m| m.role == MemberRole::Font)
+        .filter(|m| pkg.get(&m.path).is_some_and(|data| !draws(data)))
+        .map(|m| m.path)
+        .collect())
+}
+
+/// Remove the font members `fonts` from the book, with their manifest items
+/// and every stylesheet `@font-face` rule whose `url()` sources all name them.
+/// Rules that set the families stay: a family no face declares falls back.
+pub fn remove_fonts(pkg: &mut EpubPackage, fonts: &[String]) -> io::Result<Changes> {
+    let mut changes = Changes::default();
+    for m in members(pkg)? {
+        if m.role != MemberRole::Style {
+            continue;
+        }
+        let Some(bytes) = pkg.get(&m.path) else {
+            continue;
+        };
+        let css = decode_text(bytes, extract_xml_encoding(bytes)).into_owned();
+        let spans = font_faces_of(&css, &source::scan(&css), &dir_of(&m.path), fonts);
+        if spans.is_empty() {
+            continue;
+        }
+        pkg.replace(&m.path, cut(&css, &spans).into_bytes());
+        changes.touch(&m.path);
+    }
+    for font in fonts {
+        if !pkg.remove(font) {
+            continue;
+        }
+        remove_manifest_item(pkg, font)?;
+        changes.drop(font);
+        let name = font.rsplit('/').next().unwrap_or(font);
+        changes.note(format!("{name} removed"));
+    }
+    if !changes.removed.is_empty() {
+        changes.touch(&pkg.opf_path()?);
+    }
+    Ok(changes)
+}
+
+/// The spans of the `@font-face` rules among `items`, of a stylesheet in
+/// `dir`, whose `url()` sources all name members of `fonts`.
+fn font_faces_of(css: &str, items: &[Item], dir: &str, fonts: &[String]) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    for item in items {
+        match &item.kind {
+            Kind::Block { name, inner, .. } if name.eq_ignore_ascii_case("font-face") => {
+                let urls: Vec<String> = source::block_items(&css[inner.0..inner.1])
+                    .into_iter()
+                    .filter_map(|it| match it {
+                        BlockItem::Decl(name, value) if name.eq_ignore_ascii_case("src") => {
+                            Some(value)
+                        }
+                        _ => None,
+                    })
+                    .flat_map(|value| crate::html::css_urls(&value))
+                    .collect();
+                let named = |url: &String| {
+                    let path = url.split(['?', '#']).next().unwrap_or(url);
+                    fonts.contains(&resolve_href(dir, path))
+                };
+                if !urls.is_empty() && urls.iter().all(named) {
+                    spans.push((item.start, item.end));
+                }
+            }
+            Kind::Group { body, .. } => spans.extend(font_faces_of(css, body, dir, fonts)),
+            _ => {}
+        }
+    }
+    spans
+}
+
+/// Embed `faces` as font members declared in a new stylesheet, each run of their clusters in
+/// body text wrapped in a `span` whose class sets the face's family, normal weight and normal
+/// style `!important`. A face whose clusters never occur stays out.
 pub fn embed_fonts(pkg: &mut EpubPackage, faces: &[FaceEmbed]) -> io::Result<Changes> {
     let mut changes = Changes::default();
     let opf_path = pkg.opf_path()?;
@@ -3281,7 +3368,7 @@ pub(crate) mod tests {
         assert!(!book.spine().is_empty(), "spine survives repackage");
     }
 
-    /// `mimetype` must be the first member and uncompressed (OCF §3.3).
+    /// `mimetype` must be the first member and uncompressed.
     #[test]
     fn mimetype_is_first_and_stored() {
         let epub = read_fixture();
@@ -3972,10 +4059,74 @@ pub(crate) mod tests {
         ]
     }
 
+    fn any_face(_: &crate::font::Face) -> bool {
+        true
+    }
+
+    #[test]
+    fn fonts_that_draw_nothing_are_found_and_removed() {
+        let mut pkg = glyph_book();
+        pkg.set(
+            "OEBPS/fonts/Inert-Colour.ttf",
+            crate::font::tests::color_face(16),
+        );
+        add_manifest_item(&mut pkg, "OEBPS/fonts/Inert-Colour.ttf", "font/ttf").unwrap();
+        pkg.set(
+            "OEBPS/fonts/drawn.ttf",
+            crate::font::tests::face_covering(&['\u{1121C}']),
+        );
+        add_manifest_item(&mut pkg, "OEBPS/fonts/drawn.ttf", "font/ttf").unwrap();
+        let sheet = "OEBPS/styles/fonts.css";
+        pkg.set(
+            sheet,
+            b"@font-face {\n  font-family: \"Inert\";\n  src: url(\"../fonts/Inert-Colour.ttf?v=1\") format(\"truetype\");\n}\n@font-face {\n  font-family: \"Drawn\";\n  src: url(../fonts/drawn.ttf);\n}\n@font-face {\n  font-family: \"Both\";\n  src: url(../fonts/Inert-Colour.ttf), url(../fonts/drawn.ttf);\n}\nspan.inert { font-family: \"Inert\"; }\n"
+                .to_vec(),
+        );
+        add_manifest_item(&mut pkg, sheet, "text/css").unwrap();
+
+        let inert =
+            fonts_drawing_nothing(&pkg, crate::formats::kfx::device_glyphs::draws_from).unwrap();
+        assert_eq!(inert, vec!["OEBPS/fonts/Inert-Colour.ttf".to_string()]);
+
+        let changes = remove_fonts(&mut pkg, &inert).unwrap();
+        assert_eq!(
+            changes.removed,
+            vec!["OEBPS/fonts/Inert-Colour.ttf".to_string()]
+        );
+        assert_eq!(changes.notes, vec!["Inert-Colour.ttf removed".to_string()]);
+        assert!(pkg.get("OEBPS/fonts/Inert-Colour.ttf").is_none());
+        assert!(pkg.get("OEBPS/fonts/drawn.ttf").is_some());
+        let opf = text(&pkg, "OEBPS/content.opf");
+        assert!(!opf.contains("Inert-Colour.ttf") && opf.contains("drawn.ttf"));
+        assert_eq!(
+            text(&pkg, sheet),
+            "@font-face {\n  font-family: \"Drawn\";\n  src: url(../fonts/drawn.ttf);\n}\n@font-face {\n  font-family: \"Both\";\n  src: url(../fonts/Inert-Colour.ttf), url(../fonts/drawn.ttf);\n}\nspan.inert { font-family: \"Inert\"; }\n"
+        );
+        assert!(changes.changed.contains(&sheet.to_string()));
+    }
+
+    #[test]
+    fn a_cut_rule_takes_one_of_the_blank_lines_around_it() {
+        let css = "a {}\n\nb {\n  x: y;\n}\n\nc {}\n";
+        let a = (0, 4);
+        let b = (6, 19);
+        let c = (21, 25);
+        assert_eq!(&css[b.0..b.1], "b {\n  x: y;\n}");
+        assert_eq!(&css[c.0..c.1], "c {}");
+        assert_eq!(cut(css, &[a]), "b {\n  x: y;\n}\n\nc {}\n");
+        assert_eq!(cut(css, &[b]), "a {}\n\nc {}\n");
+        assert_eq!(cut(css, &[c]), "a {}\n\nb {\n  x: y;\n}\n");
+        assert_eq!(cut(css, &[a, b]), "c {}\n");
+        assert_eq!(cut(css, &[a, b, c]), "");
+        assert_eq!(cut("a {}\r\n\r\nb {}\r\n", &[(0, 4)]), "b {}\r\n");
+        assert_eq!(cut("a {} b {}\n", &[(5, 9)]), "a {} \n");
+        assert_eq!(cut("a {}\nb {}\nc {}\n", &[(5, 9)]), "a {}\nc {}\n");
+    }
+
     #[test]
     fn uncovered_clusters_read_body_text_only() {
         let pkg = glyph_book();
-        let found = uncovered_clusters(&pkg, ascii_only).unwrap();
+        let found = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
         let summary: Vec<(&str, usize)> =
             found.iter().map(|c| (c.text.as_str(), c.count)).collect();
         assert_eq!(
@@ -3993,9 +4144,12 @@ pub(crate) mod tests {
             crate::font::tests::face_covering(&['\u{1121C}']),
         );
         add_manifest_item(&mut pkg, "OEBPS/fonts/k.ttf", "font/ttf").unwrap();
-        let found = uncovered_clusters(&pkg, ascii_only).unwrap();
+        let found = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
         assert!(found.iter().all(|c| c.text != "\u{1121C}"));
         assert_eq!(found.len(), 3);
+
+        let found = uncovered_clusters(&pkg, ascii_only, |_| false).unwrap();
+        assert_eq!(found.len(), 4, "a face that does not draw covers nothing");
     }
 
     #[test]
@@ -4050,7 +4204,7 @@ pub(crate) mod tests {
         assert!(opf.contains("href=\"fonts/TestEmoji.ttf\""));
         assert!(opf.contains("href=\"styles/embedded-fonts.css\""));
 
-        let left = uncovered_clusters(&pkg, ascii_only).unwrap();
+        let left = uncovered_clusters(&pkg, ascii_only, any_face).unwrap();
         assert!(left.is_empty(), "{left:?}");
     }
 

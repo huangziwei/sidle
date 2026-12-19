@@ -18,9 +18,9 @@ mod text;
 pub mod toc_shape;
 
 pub use book::{
-    Book, CollectionInfo, Contributor, Format, Landmark, LandmarkType, Metadata, OrientationLock,
-    PageSpread, Panel, PanelRect, PeriodicalKind, Resource, TocEntry, join_names, roles_agree,
-    sort_key_survives,
+    Book, CollectionInfo, Contributor, Format, GlyphPicture, Landmark, LandmarkType, Metadata,
+    OrientationLock, PageSpread, Panel, PanelRect, PeriodicalKind, Resource, TocEntry, join_names,
+    roles_agree, sort_key_survives,
 };
 
 pub use chapter::{Chapter, ChapterId, ChapterSummary, ChildIter, DfsIter};

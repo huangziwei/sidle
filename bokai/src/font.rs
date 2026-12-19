@@ -1,23 +1,8 @@
-//! OpenType faces: the characters a face draws, a face cut down to the glyphs
-//! some characters reach, and colour bitmaps re-encoded as one strike of
-//! uncompressed pixels.
-//!
-//! - [`Face`] reads one face of a font file or collection.
-//! - [`subset`] reduces a TrueType face to the glyphs a set of characters
-//!   reaches through `cmap`, composite glyphs and substitution lookups. Glyph
-//!   ids are kept, so the layout, metrics and hinting tables carry over byte for
-//!   byte; a glyph not reached keeps its slot with an empty outline.
-//! - [`color_strike`] turns the colour bitmaps (`sbix`, or `CBDT`) of a set of
-//!   grapheme clusters into a bitmap-only face: one `CBDT`/`CBLC` strike of
-//!   premultiplied BGRA pixels, which FreeType draws without a PNG decoder.
-//!   Sequences the source face shapes into one glyph — ZWJ sequences, skin
-//!   tones, flags, keycaps — become `ccmp` ligatures.
-//! - [`extract`] lifts one face out of a collection whole.
-//!
-//! Every face written here is named after the family its caller gives and is
-//! marked installable (`fsType` 0).
+//! OpenType faces: [`Face`] reads one face of a font file or collection, [`subset`] cuts a
+//! TrueType face to the glyphs some characters reach (glyph ids kept), [`color_pictures`] draws
+//! clusters from colour bitmaps as PNGs, and [`extract`] lifts one face out of a collection.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
@@ -28,11 +13,6 @@ use ttf_parser::{GlyphId, PlatformId, RasterGlyphImage, RasterImageFormat, Tag};
 
 use crate::text::draws_nothing;
 
-/// The largest strike [`color_strike`] writes. `CBDT` small metrics hold a
-/// glyph's top edge in a signed byte, which an emoji's art still fits at this
-/// size.
-pub const MAX_STRIKE_PPEM: u16 = 109;
-
 /// Tables a subset leaves out: variations (the subset is the default
 /// instance), bitmap, colour and SVG glyphs (not cut down with the outlines),
 /// and the signature the rewrite invalidates.
@@ -41,9 +21,7 @@ const DROPPED_FROM_SUBSETS: &[&[u8; 4]] = &[
     b"CBDT", b"CBLC", b"EBDT", b"EBLC", b"EBSC", b"bdat", b"bloc", b"COLR", b"CPAL", b"SVG ",
 ];
 
-/// Name ids a rewritten `name` table carries over from the source face:
-/// copyright, trademark, manufacturer, designer, vendor and designer URLs,
-/// licence and licence URL.
+/// Name ids a rewritten `name` table copies: copyright, trademark, makers, their URLs, licence.
 const CARRIED_NAMES: &[u16] = &[0, 7, 8, 9, 11, 12, 13, 14];
 
 /// Why a face could not be read or written.
@@ -53,10 +31,9 @@ pub enum FontError {
     Unreadable,
     /// The face lacks a table the operation needs.
     MissingTable(&'static str),
-    /// None of the requested characters has a glyph with the data the
-    /// operation needs.
+    /// None of the requested characters has a glyph with the data the operation needs.
     NothingToKeep,
-    /// The face would outgrow a 16-bit count or offset.
+    /// The face outgrows a 16-bit count or offset.
     TooLarge,
     /// A colour bitmap could not be decoded.
     Bitmap(String),
@@ -166,15 +143,9 @@ impl<'a> Face<'a> {
     }
 }
 
-/// The face at `index` of `data` reduced to the glyphs `chars` reach, as a
-/// TrueType font file named `family`.
-///
-/// Reached glyphs are those `cmap` maps the characters to, every component of
-/// a composite among them, and every glyph a substitution lookup can make from
-/// them, repeated until nothing new is reached. All other glyphs keep their ids
-/// with empty outlines. `cmap` maps only the characters the face covers;
-/// variation, bitmap, colour and SVG glyph tables are left out, and `post`
-/// keeps no glyph names.
+/// The face at `index` of `data` cut to the glyphs `chars` reach through `cmap`, composites and
+/// substitutions, as a TrueType font file named `family`: other glyphs keep their ids with empty
+/// outlines, and variation, bitmap, colour and SVG tables and glyph names are left out.
 pub fn subset(
     data: &[u8],
     index: u32,
@@ -268,146 +239,199 @@ pub fn extract(data: &[u8], index: u32, family: &str) -> Result<Vec<u8>, FontErr
     Ok(write_sfnt(sfnt_version(data, index), tables))
 }
 
-/// The colour bitmaps of `clusters` from the face at `index` of `data`, as a
-/// bitmap-only face named `family`.
-///
-/// Each character gets the bitmap of the glyph `cmap` maps it to, and each
-/// character without a glyph of its own (joiners, variation selectors, tag
-/// characters) an empty glyph of no width, so a cluster stays in this face
-/// from end to end. A cluster the source face shapes into a single glyph adds
-/// that glyph and a `ccmp` ligature to it from its characters' glyphs — once as
-/// written and once without variation selectors. Bitmaps come from the source
-/// strike `ppem` selects (the smallest at or above it, else the largest),
-/// resampled down to `ppem` when larger, premultiplied and cropped to their
-/// visible pixels. The face has no outlines and no `sbix`; `ppem` is capped at
-/// [`MAX_STRIKE_PPEM`].
-pub fn color_strike<S: AsRef<str>>(
+/// Colour pictures of grapheme clusters, all one height and set on one
+/// baseline, as [`color_pictures`] draws them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pictures {
+    /// Pixels to the em.
+    pub ppem: u16,
+    /// Every picture's height, in pixels.
+    pub height: u32,
+    /// How far below the baseline every picture's bottom edge lies, in pixels.
+    pub descent: u32,
+    /// One entry per cluster, in order; `None` where the face draws no colour art for it.
+    pub pictures: Vec<Option<Picture>>,
+}
+
+/// One cluster's picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// A PNG of the picture's pixels, alpha not premultiplied.
+    pub png: Vec<u8>,
+    /// The picture's width, in pixels.
+    pub width: u32,
+}
+
+/// The colour art the face at `index` of `data` draws for each of `clusters`, shaped as text (a
+/// ZWJ sequence, flag or keycap as its one glyph), as pictures at `ppem` pixels to the em sharing
+/// one height and baseline; an entry is `None` for a cluster with a character the face lacks.
+pub fn color_pictures<S: AsRef<str>>(
     data: &[u8],
     index: u32,
     clusters: &[S],
     ppem: u16,
-    family: &str,
-) -> Result<Vec<u8>, FontError> {
+) -> Result<Pictures, FontError> {
     let face = ttf_parser::Face::parse(data, index).map_err(|_| FontError::Unreadable)?;
     if face.tables().sbix.is_none() && face.tables().cbdt.is_none() {
         return Err(FontError::MissingTable("sbix or CBDT"));
     }
     let shaper = rustybuzz::Face::from_slice(data, index).ok_or(FontError::Unreadable)?;
-    let request = ppem.clamp(8, MAX_STRIKE_PPEM);
-    let source_ppem = clusters
+    let ppem = ppem.max(1);
+    let drawings = clusters
         .iter()
-        .flat_map(|cluster| cluster.as_ref().chars())
-        .filter_map(|c| glyph_of(&face, c))
-        .find_map(|glyph| face.glyph_raster_image(glyph, request))
-        .map(|image| image.pixels_per_em)
+        .map(|cluster| draw_cluster(&face, &shaper, cluster.as_ref(), ppem))
+        .collect::<Result<Vec<_>, _>>()?;
+    let top = drawings
+        .iter()
+        .flatten()
+        .map(|d| d.top)
+        .max()
         .ok_or(FontError::NothingToKeep)?;
-    let mut strike = Strike {
-        face: &face,
-        request,
-        ppem: source_ppem.min(request),
-        glyphs: vec![Glyph::blank(0)],
-        from_source: HashMap::new(),
-    };
-    let mut cmap = BTreeMap::new();
-    let mut ligatures: BTreeMap<Vec<u16>, u16> = BTreeMap::new();
-    for cluster in clusters {
-        let cluster = cluster.as_ref();
-        for c in cluster.chars() {
-            if cmap.contains_key(&u32::from(c)) {
-                continue;
-            }
-            if draws_nothing(c) {
-                cmap.insert(u32::from(c), strike.push(Glyph::blank(0))?);
-            } else if let Some(glyph) = glyph_of(&face, c) {
-                cmap.insert(u32::from(c), strike.glyph(glyph)?);
+    let bottom = drawings
+        .iter()
+        .flatten()
+        .map(|d| d.top - d.pixels.height() as i32)
+        .min()
+        .unwrap_or(0)
+        .min(0);
+    let height = (top - bottom) as u32;
+    let pictures = drawings
+        .into_iter()
+        .map(|drawing| drawing.map(|d| d.framed(top - d.top, height)).transpose())
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Pictures {
+        ppem,
+        height,
+        descent: bottom.unsigned_abs(),
+        pictures,
+    })
+}
+
+/// A cluster drawn in premultiplied RGBA, its top row `top` pixels above the
+/// baseline.
+struct Drawing {
+    pixels: RgbaImage,
+    top: i32,
+}
+
+impl Drawing {
+    /// The drawing as a picture `height` pixels tall, its top row `offset`
+    /// pixels below the picture's.
+    fn framed(&self, offset: i32, height: u32) -> Result<Picture, FontError> {
+        let width = self.pixels.width();
+        let mut pixels = RgbaImage::new(width, height);
+        image::imageops::replace(&mut pixels, &self.pixels, 0, i64::from(offset));
+        for p in pixels.pixels_mut() {
+            let alpha = u16::from(p[3]);
+            for channel in 0..3 {
+                p[channel] = match alpha {
+                    0 => 0,
+                    _ => ((u16::from(p[channel]) * 255 + alpha / 2) / alpha).min(255) as u8,
+                };
             }
         }
-        for (chars, glyph) in shaped_ligatures(&shaper, cluster) {
-            let Some(components) = chars
-                .iter()
-                .map(|c| cmap.get(&u32::from(*c)).copied())
-                .collect::<Option<Vec<u16>>>()
-            else {
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut std::io::Cursor::new(&mut png), ImageFormat::Png)
+            .map_err(|e| FontError::Bitmap(e.to_string()))?;
+        Ok(Picture { png, width })
+    }
+}
+
+/// `cluster` shaped in the face and drawn from its colour bitmaps at `ppem`:
+/// `None` when the face lacks a glyph for one of its characters or has no
+/// bitmap for any of its glyphs.
+fn draw_cluster(
+    face: &ttf_parser::Face,
+    shaper: &rustybuzz::Face,
+    cluster: &str,
+    ppem: u16,
+) -> Result<Option<Drawing>, FontError> {
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(cluster);
+    buffer.guess_segment_properties();
+    let shaped = rustybuzz::shape(shaper, &[], buffer);
+    let scale = f64::from(ppem) / f64::from(face.units_per_em().max(1));
+    let mut pen = 0.0;
+    let mut pieces: Vec<(RgbaImage, i32, i32)> = Vec::new();
+    for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        let Ok(glyph) = u16::try_from(info.glyph_id) else {
+            return Ok(None);
+        };
+        if glyph == 0 {
+            return Ok(None);
+        }
+        if let Some(image) = face.glyph_raster_image(GlyphId(glyph), ppem)
+            && let Some(pixels) = premultiplied_rgba(&image)?
+        {
+            let resize = f64::from(ppem) / f64::from(image.pixels_per_em.max(1));
+            let pixels = resampled(pixels, resize);
+            let left = pen + f64::from(position.x_offset) * scale + f64::from(image.x) * resize;
+            let bottom = f64::from(position.y_offset) * scale + f64::from(image.y) * resize;
+            let top = bottom.round() as i32 + pixels.height() as i32;
+            pieces.push((pixels, left.round() as i32, top));
+        }
+        pen += f64::from(position.x_advance) * scale;
+    }
+    if pieces.is_empty() {
+        return Ok(None);
+    }
+    let advance = pen.round() as i32;
+    let left = pieces.iter().map(|(_, x, _)| *x).min().unwrap_or(0).min(0);
+    let right = pieces
+        .iter()
+        .map(|(p, x, _)| x + p.width() as i32)
+        .max()
+        .unwrap_or(0)
+        .max(advance);
+    let top = pieces.iter().map(|(_, _, t)| *t).max().unwrap_or(0);
+    let bottom = pieces
+        .iter()
+        .map(|(p, _, t)| t - p.height() as i32)
+        .min()
+        .unwrap_or(0);
+    let mut pixels = RgbaImage::new((right - left).max(1) as u32, (top - bottom).max(1) as u32);
+    for (piece, x, t) in &pieces {
+        let (x0, y0) = (i64::from(x - left), i64::from(top - t));
+        for (px, py, p) in piece.enumerate_pixels() {
+            let (cx, cy) = (x0 + i64::from(px), y0 + i64::from(py));
+            let (Ok(cx), Ok(cy)) = (u32::try_from(cx), u32::try_from(cy)) else {
                 continue;
             };
-            let ligature = strike.glyph(GlyphId(glyph))?;
-            let plain: Vec<u16> = chars
-                .iter()
-                .zip(&components)
-                .filter(|(c, _)| !matches!(**c, '\u{FE0E}' | '\u{FE0F}'))
-                .map(|(_, g)| *g)
-                .collect();
-            for sequence in [components, plain] {
-                if sequence.len() >= 2 && sequence[0] != ligature {
-                    ligatures.entry(sequence).or_insert(ligature);
-                }
+            if cx >= pixels.width() || cy >= pixels.height() {
+                continue;
+            }
+            let under = pixels.get_pixel_mut(cx, cy);
+            let cover = 255 - u16::from(p[3]);
+            for channel in 0..4 {
+                under[channel] = (u16::from(p[channel])
+                    + (u16::from(under[channel]) * cover + 127) / 255)
+                    .min(255) as u8;
             }
         }
     }
-    if !strike.glyphs.iter().any(|g| g.ink) {
-        return Err(FontError::NothingToKeep);
-    }
-    let ppem = u8::try_from(strike.ppem).map_err(|_| FontError::TooLarge)?;
-    let mut tables = color_tables(&strike.glyphs, ppem, &cmap, family);
-    if !ligatures.is_empty() {
-        tables.push((*b"GSUB", gsub_ligatures(&ligatures)?));
-    }
-    Ok(write_sfnt(0x0001_0000, tables))
+    Ok(Some(Drawing { pixels, top }))
 }
 
-/// One glyph of a [`color_strike`] face: `CBDT` small metrics in pixels and
-/// premultiplied BGRA rows, top row first.
-struct Glyph {
-    advance: u8,
-    width: u8,
-    height: u8,
-    left: i8,
-    top: i8,
-    bgra: Vec<u8>,
-    ink: bool,
-}
-
-impl Glyph {
-    /// A glyph that draws nothing: one transparent pixel, `advance` wide.
-    fn blank(advance: u8) -> Self {
-        Self {
-            advance,
-            width: 1,
-            height: 1,
-            left: 0,
-            top: 1,
-            bgra: vec![0; 4],
-            ink: false,
+/// Premultiplied `pixels` scaled by `factor`; unchanged at a factor of one.
+fn resampled(pixels: RgbaImage, factor: f64) -> RgbaImage {
+    if (factor - 1.0).abs() < 1e-9 {
+        return pixels;
+    }
+    let size = |n: u32| ((f64::from(n) * factor).round() as u32).max(1);
+    let mut resized = image::imageops::resize(
+        &pixels,
+        size(pixels.width()),
+        size(pixels.height()),
+        FilterType::Lanczos3,
+    );
+    for p in resized.pixels_mut() {
+        let alpha = p[3];
+        for channel in 0..3 {
+            p[channel] = p[channel].min(alpha);
         }
     }
-}
-
-/// The glyphs of a [`color_strike`] face as they are gathered, each source
-/// glyph transcoded once.
-struct Strike<'f, 'a> {
-    face: &'f ttf_parser::Face<'a>,
-    request: u16,
-    ppem: u16,
-    glyphs: Vec<Glyph>,
-    from_source: HashMap<u16, u16>,
-}
-
-impl Strike<'_, '_> {
-    fn push(&mut self, glyph: Glyph) -> Result<u16, FontError> {
-        let id = u16::try_from(self.glyphs.len()).map_err(|_| FontError::TooLarge)?;
-        self.glyphs.push(glyph);
-        Ok(id)
-    }
-
-    fn glyph(&mut self, source: GlyphId) -> Result<u16, FontError> {
-        if let Some(&id) = self.from_source.get(&source.0) {
-            return Ok(id);
-        }
-        let glyph = bitmap_glyph(self.face, source, self.request, self.ppem)?;
-        let id = self.push(glyph)?;
-        self.from_source.insert(source.0, id);
-        Ok(id)
-    }
+    resized
 }
 
 /// The glyph a Unicode `cmap` subtable maps `c` to, `.notdef` excepted. A
@@ -427,51 +451,6 @@ fn glyph_of(face: &ttf_parser::Face, c: char) -> Option<GlyphId> {
         })
         .find_map(|s| s.glyph_index(u32::from(c)))
         .filter(|g| g.0 != 0)
-}
-
-/// Source glyph `glyph` at `ppem`: its bitmap from the strike `request`
-/// selects, scaled down when that strike is larger, cropped to its ink.
-fn bitmap_glyph(
-    face: &ttf_parser::Face,
-    glyph: GlyphId,
-    request: u16,
-    ppem: u16,
-) -> Result<Glyph, FontError> {
-    let upem = f64::from(face.units_per_em().max(1));
-    let advance_units = f64::from(face.glyph_hor_advance(glyph).unwrap_or(0));
-    let advance = (advance_units * f64::from(ppem) / upem)
-        .round()
-        .clamp(0.0, 255.0) as u8;
-    let Some(image) = face.glyph_raster_image(glyph, request) else {
-        return Ok(Glyph::blank(advance));
-    };
-    let Some(pixels) = premultiplied_rgba(&image)? else {
-        return Ok(Glyph::blank(advance));
-    };
-    let scale = f64::from(ppem) / f64::from(image.pixels_per_em.max(1));
-    if scale >= 1.0 {
-        return Ok(cropped(
-            &pixels,
-            i32::from(image.x),
-            i32::from(image.y),
-            advance,
-        ));
-    }
-    let size = |n: u32| ((f64::from(n) * scale).round() as u32).max(1);
-    let mut resized = image::imageops::resize(
-        &pixels,
-        size(pixels.width()),
-        size(pixels.height()),
-        FilterType::Lanczos3,
-    );
-    for p in resized.pixels_mut() {
-        let alpha = p[3];
-        for channel in 0..3 {
-            p[channel] = p[channel].min(alpha);
-        }
-    }
-    let at = |n: i16| (f64::from(n) * scale).round() as i32;
-    Ok(cropped(&resized, at(image.x), at(image.y), advance))
 }
 
 /// A raster glyph image as premultiplied RGBA; `None` for formats that carry
@@ -504,371 +483,6 @@ fn premultiplied_rgba(image: &RasterGlyphImage) -> Result<Option<RgbaImage>, Fon
         }
         _ => Ok(None),
     }
-}
-
-/// `pixels`, whose bottom-left corner sits at (`left`, `bottom`) pixels from the
-/// glyph origin, cropped to its visible pixels and to what `CBDT` small metrics
-/// can place.
-fn cropped(pixels: &RgbaImage, left: i32, bottom: i32, advance: u8) -> Glyph {
-    let (width, height) = pixels.dimensions();
-    let (mut x0, mut x1, mut y0, mut y1) = (width, 0, height, 0);
-    for (x, y, p) in pixels.enumerate_pixels() {
-        if p[3] > 0 {
-            x0 = x0.min(x);
-            x1 = x1.max(x + 1);
-            y0 = y0.min(y);
-            y1 = y1.max(y + 1);
-        }
-    }
-    if x0 >= x1 {
-        return Glyph::blank(advance);
-    }
-    let image_top = bottom + height as i32;
-    let mut top = image_top - y0 as i32;
-    if top > i32::from(i8::MAX) {
-        y0 += (top - i32::from(i8::MAX)) as u32;
-        top = i32::from(i8::MAX);
-    }
-    let lowest = image_top - y1 as i32;
-    if lowest < i32::from(i8::MIN) {
-        y1 = y1.saturating_sub((i32::from(i8::MIN) - lowest) as u32);
-    }
-    let mut glyph_left = left + x0 as i32;
-    if glyph_left < i32::from(i8::MIN) {
-        x0 += (i32::from(i8::MIN) - glyph_left) as u32;
-        glyph_left = i32::from(i8::MIN);
-    }
-    x1 = x1.min(x0 + 255);
-    y1 = y1.min(y0 + 255);
-    if x0 >= x1 || y0 >= y1 || glyph_left > i32::from(i8::MAX) {
-        return Glyph::blank(advance);
-    }
-    let mut bgra = Vec::with_capacity(((x1 - x0) * (y1 - y0) * 4) as usize);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let p = pixels.get_pixel(x, y);
-            bgra.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
-        }
-    }
-    Glyph {
-        advance,
-        width: (x1 - x0) as u8,
-        height: (y1 - y0) as u8,
-        left: glyph_left as i8,
-        top: top as i8,
-        bgra,
-        ink: true,
-    }
-}
-
-/// The runs of `cluster` the face shapes into one glyph: each run's characters
-/// and that glyph.
-fn shaped_ligatures(shaper: &rustybuzz::Face, cluster: &str) -> Vec<(Vec<char>, u16)> {
-    let mut buffer = rustybuzz::UnicodeBuffer::new();
-    buffer.push_str(cluster);
-    buffer.set_cluster_level(rustybuzz::BufferClusterLevel::MonotoneCharacters);
-    buffer.guess_segment_properties();
-    let shaped = rustybuzz::shape(shaper, &[], buffer);
-    let infos = shaped.glyph_infos();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < infos.len() {
-        let start = infos[i].cluster as usize;
-        let mut j = i + 1;
-        while j < infos.len() && infos[j].cluster as usize == start {
-            j += 1;
-        }
-        let end = infos
-            .get(j)
-            .map_or(cluster.len(), |next| next.cluster as usize);
-        if j == i + 1
-            && let Some(text) = cluster.get(start..end)
-            && let Ok(glyph) = u16::try_from(infos[i].glyph_id)
-        {
-            let chars: Vec<char> = text.chars().collect();
-            if chars.len() >= 2 {
-                out.push((chars, glyph));
-            }
-        }
-        i = j;
-    }
-    out
-}
-
-/// Every table of a [`color_strike`] face but `GSUB`, at 16 font units to the
-/// pixel.
-fn color_tables(
-    glyphs: &[Glyph],
-    ppem: u8,
-    cmap: &BTreeMap<u32, u16>,
-    family: &str,
-) -> Vec<([u8; 4], Vec<u8>)> {
-    const UNITS: i32 = 16;
-    let upem = u16::from(ppem) * UNITS as u16;
-    let inked = || glyphs.iter().filter(|g| g.ink);
-    let ascent = inked().map(|g| i32::from(g.top)).max().unwrap_or(1).max(1);
-    let descent = inked()
-        .map(|g| i32::from(g.top) - i32::from(g.height))
-        .min()
-        .unwrap_or(0)
-        .min(0);
-    let min_left = inked().map(|g| i32::from(g.left)).min().unwrap_or(0);
-    let max_right = inked()
-        .map(|g| i32::from(g.left) + i32::from(g.width))
-        .max()
-        .unwrap_or(0);
-    let min_right_bearing = inked()
-        .map(|g| i32::from(g.advance) - i32::from(g.left) - i32::from(g.width))
-        .min()
-        .unwrap_or(0);
-    let max_advance = glyphs
-        .iter()
-        .map(|g| i32::from(g.advance))
-        .max()
-        .unwrap_or(0);
-    let max_width = inked().map(|g| g.width).max().unwrap_or(0);
-    let units = |px: i32| (px * UNITS).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
-    let byte = |v: i32| v.clamp(i32::from(i8::MIN), i32::from(i8::MAX)) as i8 as u8;
-
-    let mut line = Vec::with_capacity(12);
-    line.extend_from_slice(&[
-        byte(ascent),
-        byte(descent),
-        max_width,
-        1,
-        0,
-        0,
-        byte(min_left),
-        byte(min_right_bearing),
-        byte(ascent),
-        byte(descent),
-        0,
-        0,
-    ]);
-
-    let mut cbdt = Vec::new();
-    push_u16(&mut cbdt, 3);
-    push_u16(&mut cbdt, 0);
-    let mut offsets = Vec::with_capacity(glyphs.len() + 1);
-    for g in glyphs {
-        offsets.push((cbdt.len() - 4) as u32);
-        cbdt.extend_from_slice(&[g.height, g.width, g.left as u8, g.top as u8, g.advance]);
-        cbdt.extend_from_slice(&g.bgra);
-    }
-    offsets.push((cbdt.len() - 4) as u32);
-
-    let last = (glyphs.len() - 1) as u16;
-    let mut cblc = Vec::new();
-    push_u16(&mut cblc, 3);
-    push_u16(&mut cblc, 0);
-    push_u32(&mut cblc, 1);
-    push_u32(&mut cblc, 8 + 48);
-    push_u32(&mut cblc, (8 + 8 + 4 * offsets.len()) as u32);
-    push_u32(&mut cblc, 1);
-    push_u32(&mut cblc, 0);
-    cblc.extend_from_slice(&line);
-    cblc.extend_from_slice(&line);
-    push_u16(&mut cblc, 0);
-    push_u16(&mut cblc, last);
-    cblc.extend_from_slice(&[ppem, ppem, 32, 0x01]);
-    push_u16(&mut cblc, 0);
-    push_u16(&mut cblc, last);
-    push_u32(&mut cblc, 8);
-    push_u16(&mut cblc, 1);
-    push_u16(&mut cblc, 1);
-    push_u32(&mut cblc, 4);
-    for offset in offsets {
-        push_u32(&mut cblc, offset);
-    }
-
-    let mut hmtx = Vec::with_capacity(glyphs.len() * 4);
-    for g in glyphs {
-        push_u16(&mut hmtx, (i32::from(g.advance) * UNITS) as u16);
-        push_i16(&mut hmtx, if g.ink { units(i32::from(g.left)) } else { 0 });
-    }
-
-    let mut head = Vec::with_capacity(54);
-    push_u16(&mut head, 1);
-    push_u16(&mut head, 0);
-    push_u32(&mut head, 0x0001_0000);
-    push_u32(&mut head, 0);
-    push_u32(&mut head, 0x5F0F_3CF5);
-    push_u16(&mut head, 0x000B);
-    push_u16(&mut head, upem);
-    head.extend_from_slice(&[0; 16]);
-    push_i16(&mut head, units(min_left));
-    push_i16(&mut head, units(descent));
-    push_i16(&mut head, units(max_right));
-    push_i16(&mut head, units(ascent));
-    push_u16(&mut head, 0);
-    push_u16(&mut head, 8);
-    push_i16(&mut head, 2);
-    push_i16(&mut head, 0);
-    push_i16(&mut head, 0);
-
-    let mut hhea = Vec::with_capacity(36);
-    push_u32(&mut hhea, 0x0001_0000);
-    push_i16(&mut hhea, units(ascent));
-    push_i16(&mut hhea, units(descent));
-    push_i16(&mut hhea, 0);
-    push_u16(&mut hhea, (max_advance * UNITS) as u16);
-    push_i16(&mut hhea, units(min_left));
-    push_i16(&mut hhea, units(min_right_bearing));
-    push_i16(&mut hhea, units(max_right));
-    push_i16(&mut hhea, 1);
-    push_i16(&mut hhea, 0);
-    push_i16(&mut hhea, 0);
-    hhea.extend_from_slice(&[0; 8]);
-    push_i16(&mut hhea, 0);
-    push_u16(&mut hhea, glyphs.len() as u16);
-
-    let mut maxp = Vec::with_capacity(6);
-    push_u32(&mut maxp, 0x0000_5000);
-    push_u16(&mut maxp, glyphs.len() as u16);
-
-    let average = if glyphs.len() > 1 {
-        glyphs[1..]
-            .iter()
-            .map(|g| i32::from(g.advance))
-            .sum::<i32>()
-            / (glyphs.len() as i32 - 1)
-    } else {
-        0
-    };
-    let em = i32::from(upem);
-    let first_char = cmap.keys().next().copied().unwrap_or(0).min(0xFFFF) as u16;
-    let last_char = cmap.keys().next_back().copied().unwrap_or(0).min(0xFFFF) as u16;
-    let mut os2 = Vec::with_capacity(96);
-    push_u16(&mut os2, 4);
-    push_i16(&mut os2, units(average));
-    push_u16(&mut os2, 400);
-    push_u16(&mut os2, 5);
-    push_u16(&mut os2, 0);
-    for v in [
-        em * 65 / 100,
-        em * 60 / 100,
-        0,
-        em * 75 / 1000,
-        em * 65 / 100,
-        em * 60 / 100,
-        0,
-        em * 35 / 100,
-        em * 5 / 100,
-        em * 25 / 100,
-    ] {
-        push_i16(&mut os2, v as i16);
-    }
-    push_i16(&mut os2, 0);
-    os2.extend_from_slice(&[0; 10]);
-    os2.extend_from_slice(&[0; 16]);
-    os2.extend_from_slice(b"NONE");
-    push_u16(&mut os2, 0x0040 | 0x0080);
-    push_u16(&mut os2, first_char);
-    push_u16(&mut os2, last_char);
-    push_i16(&mut os2, units(ascent));
-    push_i16(&mut os2, units(descent));
-    push_i16(&mut os2, 0);
-    push_u16(&mut os2, units(ascent) as u16);
-    push_u16(&mut os2, units(-descent) as u16);
-    push_u32(&mut os2, 1);
-    push_u32(&mut os2, 0);
-    push_i16(&mut os2, 0);
-    push_i16(&mut os2, 0);
-    push_u16(&mut os2, 0);
-    push_u16(&mut os2, 0x20);
-    push_u16(&mut os2, 8);
-
-    let mut post = post_v3(None);
-    post[8..10].copy_from_slice(&((-em / 10) as i16).to_be_bytes());
-    post[10..12].copy_from_slice(&((em / 20) as i16).to_be_bytes());
-
-    vec![
-        (*b"CBDT", cbdt),
-        (*b"CBLC", cblc),
-        (*b"OS/2", os2),
-        (*b"cmap", cmap_table(cmap)),
-        (*b"head", head),
-        (*b"hhea", hhea),
-        (*b"hmtx", hmtx),
-        (*b"maxp", maxp),
-        (*b"name", name_table(None, family)),
-        (*b"post", post),
-    ]
-}
-
-/// A `GSUB` table whose one lookup, under `ccmp` for every script, replaces
-/// each component sequence of `ligatures` with its glyph; within a first glyph,
-/// longer sequences are tried first.
-fn gsub_ligatures(ligatures: &BTreeMap<Vec<u16>, u16>) -> Result<Vec<u8>, FontError> {
-    let mut sets: BTreeMap<u16, Vec<(&[u16], u16)>> = BTreeMap::new();
-    for (components, glyph) in ligatures {
-        if let Some((first, rest)) = components.split_first() {
-            sets.entry(*first).or_default().push((rest, *glyph));
-        }
-    }
-    for set in sets.values_mut() {
-        set.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(b.0)));
-    }
-    let offset16 = |n: usize| u16::try_from(n).map_err(|_| FontError::TooLarge);
-
-    let mut blobs = Vec::with_capacity(sets.len());
-    for set in sets.values() {
-        let mut blob = Vec::new();
-        push_u16(&mut blob, offset16(set.len())?);
-        let mut ligature_bytes = Vec::new();
-        let table_len = 2 + 2 * set.len();
-        for (rest, glyph) in set {
-            push_u16(&mut blob, offset16(table_len + ligature_bytes.len())?);
-            push_u16(&mut ligature_bytes, *glyph);
-            push_u16(&mut ligature_bytes, offset16(rest.len() + 1)?);
-            for component in rest.iter() {
-                push_u16(&mut ligature_bytes, *component);
-            }
-        }
-        blob.extend_from_slice(&ligature_bytes);
-        blobs.push(blob);
-    }
-    let header_len = 6 + 2 * sets.len();
-    let mut subtable = Vec::new();
-    push_u16(&mut subtable, 1);
-    push_u16(
-        &mut subtable,
-        offset16(header_len + blobs.iter().map(Vec::len).sum::<usize>())?,
-    );
-    push_u16(&mut subtable, offset16(sets.len())?);
-    let mut at = header_len;
-    for blob in &blobs {
-        push_u16(&mut subtable, offset16(at)?);
-        at += blob.len();
-    }
-    for blob in blobs {
-        subtable.extend_from_slice(&blob);
-    }
-    push_u16(&mut subtable, 1);
-    push_u16(&mut subtable, offset16(sets.len())?);
-    for first in sets.keys() {
-        push_u16(&mut subtable, *first);
-    }
-
-    let mut out = Vec::with_capacity(56 + subtable.len());
-    for v in [1, 0, 10, 30, 44] {
-        push_u16(&mut out, v);
-    }
-    push_u16(&mut out, 1);
-    out.extend_from_slice(b"DFLT");
-    for v in [8, 4, 0, 0, 0xFFFF, 1, 0] {
-        push_u16(&mut out, v);
-    }
-    push_u16(&mut out, 1);
-    out.extend_from_slice(b"ccmp");
-    for v in [8, 0, 1, 0] {
-        push_u16(&mut out, v);
-    }
-    for v in [1, 4, 4, 0, 1, 8] {
-        push_u16(&mut out, v);
-    }
-    out.extend_from_slice(&subtable);
-    Ok(out)
 }
 
 /// The byte range of each glyph's outline in `glyf`, clamped to the table.
@@ -924,10 +538,9 @@ fn composite_components(glyf: &[u8], ranges: &[Range<usize>], keep: &BTreeSet<u1
     out
 }
 
-/// Every glyph a `GSUB` lookup can put in place of glyphs of `keep`: single,
-/// multiple, alternate and reverse-chaining substitutes, and each ligature
-/// whose components are all in `keep`. Contextual lookups substitute through
-/// the lookups they name, which the list also holds.
+/// Every glyph a `GSUB` lookup can put in place of glyphs of `keep`: single, multiple, alternate
+/// and reverse-chaining substitutes, each ligature whose components are all in `keep`, and the
+/// substitutes of the lookups a contextual lookup names.
 fn substitutes(face: &ttf_parser::Face, keep: &BTreeSet<u16>) -> Vec<u16> {
     let Some(gsub) = face.tables().gsub else {
         return Vec::new();
@@ -1289,10 +902,6 @@ fn push_u16(out: &mut Vec<u8>, v: u16) {
     out.extend_from_slice(&v.to_be_bytes());
 }
 
-fn push_i16(out: &mut Vec<u8>, v: i16) {
-    out.extend_from_slice(&v.to_be_bytes());
-}
-
 fn push_u32(out: &mut Vec<u8>, v: u32) {
     out.extend_from_slice(&v.to_be_bytes());
 }
@@ -1302,6 +911,10 @@ pub(crate) mod tests {
     use super::*;
 
     const UPEM: u16 = 1000;
+
+    fn push_i16(out: &mut Vec<u8>, v: i16) {
+        out.extend_from_slice(&v.to_be_bytes());
+    }
 
     fn head(long_loca: bool) -> Vec<u8> {
         let mut out = Vec::new();
@@ -1539,10 +1152,10 @@ pub(crate) mod tests {
         out
     }
 
-    /// Glyphs: 0 `.notdef`, 1 `A` red, 2 `B` blue, 3 the `A ZWJ B` ligature
-    /// green, 4 `C` half-transparent red; every bitmap sits 4 px below the
-    /// baseline.
-    fn color_face(ppem: u16) -> Vec<u8> {
+    /// Glyphs: 0 `.notdef`, 1 `A` red, 2 `B` blue and half as wide, 3 the
+    /// `A ZWJ B` ligature green, 4 `C` half-transparent red, all reaching 4 px
+    /// below the baseline; 5 `D` cyan and half as tall, 8 px above it.
+    pub(crate) fn color_face(ppem: u16) -> Vec<u8> {
         let side = u32::from(ppem);
         let half = side / 2;
         let glyphs = vec![
@@ -1551,11 +1164,13 @@ pub(crate) mod tests {
             Some((0, -4, png(half, side, [0, 0, 255, 255]))),
             Some((0, -4, png(side, side, [0, 255, 0, 255]))),
             Some((0, -4, png(side, side, [255, 0, 0, 128]))),
+            Some((0, 8, png(side, half, [0, 255, 255, 255]))),
         ];
         let cmap = BTreeMap::from([
             ('A' as u32, 1),
             ('B' as u32, 2),
             ('C' as u32, 4),
+            ('D' as u32, 5),
             (0x200D, 0),
         ]);
         let ligatures = BTreeMap::from([(vec![1u16, 0, 2], 3u16)]);
@@ -1563,9 +1178,9 @@ pub(crate) mod tests {
             0x0001_0000,
             vec![
                 (*b"head", head(true)),
-                (*b"hhea", hhea(5)),
-                (*b"hmtx", hmtx(5)),
-                (*b"maxp", maxp_v1(5)),
+                (*b"hhea", hhea(6)),
+                (*b"hmtx", hmtx(6)),
+                (*b"maxp", maxp_v1(6)),
                 (*b"cmap", cmap_table(&cmap)),
                 (*b"name", name_table(None, "Source Emoji")),
                 (*b"post", post_v3(None)),
@@ -1573,6 +1188,81 @@ pub(crate) mod tests {
                 (*b"GSUB", gsub_ligatures(&ligatures).unwrap()),
             ],
         )
+    }
+
+    /// A `GSUB` table whose one lookup, under `ccmp` for every script, replaces
+    /// each component sequence of `ligatures` with its glyph; within a first glyph,
+    /// longer sequences are tried first.
+    fn gsub_ligatures(ligatures: &BTreeMap<Vec<u16>, u16>) -> Result<Vec<u8>, FontError> {
+        let mut sets: BTreeMap<u16, Vec<(&[u16], u16)>> = BTreeMap::new();
+        for (components, glyph) in ligatures {
+            if let Some((first, rest)) = components.split_first() {
+                sets.entry(*first).or_default().push((rest, *glyph));
+            }
+        }
+        for set in sets.values_mut() {
+            set.sort_by(|a, b| b.0.len().cmp(&a.0.len()).then_with(|| a.0.cmp(b.0)));
+        }
+        let offset16 = |n: usize| u16::try_from(n).map_err(|_| FontError::TooLarge);
+
+        let mut blobs = Vec::with_capacity(sets.len());
+        for set in sets.values() {
+            let mut blob = Vec::new();
+            push_u16(&mut blob, offset16(set.len())?);
+            let mut ligature_bytes = Vec::new();
+            let table_len = 2 + 2 * set.len();
+            for (rest, glyph) in set {
+                push_u16(&mut blob, offset16(table_len + ligature_bytes.len())?);
+                push_u16(&mut ligature_bytes, *glyph);
+                push_u16(&mut ligature_bytes, offset16(rest.len() + 1)?);
+                for component in rest.iter() {
+                    push_u16(&mut ligature_bytes, *component);
+                }
+            }
+            blob.extend_from_slice(&ligature_bytes);
+            blobs.push(blob);
+        }
+        let header_len = 6 + 2 * sets.len();
+        let mut subtable = Vec::new();
+        push_u16(&mut subtable, 1);
+        push_u16(
+            &mut subtable,
+            offset16(header_len + blobs.iter().map(Vec::len).sum::<usize>())?,
+        );
+        push_u16(&mut subtable, offset16(sets.len())?);
+        let mut at = header_len;
+        for blob in &blobs {
+            push_u16(&mut subtable, offset16(at)?);
+            at += blob.len();
+        }
+        for blob in blobs {
+            subtable.extend_from_slice(&blob);
+        }
+        push_u16(&mut subtable, 1);
+        push_u16(&mut subtable, offset16(sets.len())?);
+        for first in sets.keys() {
+            push_u16(&mut subtable, *first);
+        }
+
+        let mut out = Vec::with_capacity(56 + subtable.len());
+        for v in [1, 0, 10, 30, 44] {
+            push_u16(&mut out, v);
+        }
+        push_u16(&mut out, 1);
+        out.extend_from_slice(b"DFLT");
+        for v in [8, 4, 0, 0, 0xFFFF, 1, 0] {
+            push_u16(&mut out, v);
+        }
+        push_u16(&mut out, 1);
+        out.extend_from_slice(b"ccmp");
+        for v in [8, 0, 1, 0] {
+            push_u16(&mut out, v);
+        }
+        for v in [1, 4, 4, 0, 1, 8] {
+            push_u16(&mut out, v);
+        }
+        out.extend_from_slice(&subtable);
+        Ok(out)
     }
 
     /// Two faces as one collection.
@@ -1719,86 +1409,73 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn a_color_strike_is_premultiplied_bgra_without_outlines() {
-        let data = color_strike(&color_face(20), 0, &["A", "C"], 96, "Kept Emoji").unwrap();
-        let face = ttf_parser::Face::parse(&data, 0).unwrap();
-        for tag in [b"glyf", b"loca", b"sbix", b"CFF "] {
-            assert!(table(&face, tag).is_none());
-        }
-        assert!(table(&face, b"CBDT").is_some() && table(&face, b"CBLC").is_some());
-        assert!(table(&face, b"GSUB").is_none());
-
-        let a = face.glyph_index('A').unwrap();
-        let image = face.glyph_raster_image(a, 20).unwrap();
-        assert_eq!(image.format, RasterImageFormat::BitmapPremulBgra32);
-        assert_eq!(
-            (image.width, image.height, image.pixels_per_em),
-            (20, 20, 20)
-        );
-        assert_eq!((image.x, image.y), (0, -4));
-        assert_eq!(&image.data[0..4], &[0, 0, 255, 255]);
-        assert_eq!(face.glyph_hor_advance(a), Some(20 * 16));
-        assert_eq!(face.units_per_em(), 20 * 16);
-
-        let c = face.glyph_index('C').unwrap();
-        let image = face.glyph_raster_image(c, 20).unwrap();
-        assert_eq!(&image.data[0..4], &[0, 0, 128, 128]);
-        assert_eq!(
-            Face::parse(&data, 0).unwrap().family().as_deref(),
-            Some("Kept Emoji")
-        );
+    fn decoded(picture: &Picture) -> RgbaImage {
+        image::load_from_memory_with_format(&picture.png, ImageFormat::Png)
+            .unwrap()
+            .to_rgba8()
     }
 
     #[test]
-    fn a_color_strike_carries_sequences_as_ligatures() {
-        let data = color_strike(
-            &color_face(20),
-            0,
-            &["A\u{200D}B", "B\u{FE0F}"],
-            20,
-            "Kept Emoji",
-        )
-        .unwrap();
-        let face = ttf_parser::Face::parse(&data, 0).unwrap();
-        let joiner = face.glyph_index('\u{200D}').unwrap();
-        assert_ne!(joiner.0, 0);
-        assert_eq!(face.glyph_hor_advance(joiner), Some(0));
-        assert!(face.glyph_index('\u{FE0F}').is_some());
+    fn pictures_share_one_height_and_baseline() {
+        let drawn = color_pictures(&color_face(20), 0, &["A", "C", "D", "z"], 20).unwrap();
+        assert_eq!((drawn.ppem, drawn.height, drawn.descent), (20, 22, 4));
+        assert!(drawn.pictures[3].is_none());
 
-        let shaped = shape(&data, "A\u{200D}B");
-        assert_eq!(shaped.len(), 1, "{shaped:?}");
-        let image = face
-            .glyph_raster_image(GlyphId(shaped[0] as u16), 20)
-            .unwrap();
-        assert_eq!(&image.data[0..4], &[0, 255, 0, 255]);
+        let a = drawn.pictures[0].as_ref().unwrap();
+        let pixels = decoded(a);
+        assert_eq!((a.width, pixels.width(), pixels.height()), (20, 20, 22));
+        assert_eq!(pixels.get_pixel(0, 1).0, [0, 0, 0, 0]);
+        assert_eq!(pixels.get_pixel(0, 2).0, [255, 0, 0, 255]);
+        assert_eq!(pixels.get_pixel(19, 21).0, [255, 0, 0, 255]);
 
-        let blue = face.glyph_index('B').unwrap();
-        let image = face.glyph_raster_image(blue, 20).unwrap();
-        assert_eq!((image.width, image.height), (10, 20));
-        assert_eq!(&image.data[0..4], &[255, 0, 0, 255]);
+        let c = decoded(drawn.pictures[1].as_ref().unwrap());
+        assert_eq!(c.get_pixel(5, 10).0, [255, 0, 0, 128]);
+
+        let d = decoded(drawn.pictures[2].as_ref().unwrap());
+        assert_eq!(d.get_pixel(0, 9).0, [0, 255, 255, 255]);
+        assert_eq!(d.get_pixel(0, 10).0, [0, 0, 0, 0]);
     }
 
     #[test]
-    fn a_larger_source_strike_is_scaled_down() {
-        let data = color_strike(&color_face(40), 0, &["A"], 20, "Kept Emoji").unwrap();
-        let face = ttf_parser::Face::parse(&data, 0).unwrap();
-        let image = face
-            .glyph_raster_image(face.glyph_index('A').unwrap(), 20)
-            .unwrap();
-        assert_eq!(image.pixels_per_em, 20);
-        assert_eq!((image.width, image.height), (20, 20));
-        assert_eq!((image.x, image.y), (0, -2));
+    fn art_above_the_baseline_keeps_the_baseline_in_the_picture() {
+        let drawn = color_pictures(&color_face(20), 0, &["D"], 20).unwrap();
+        assert_eq!((drawn.height, drawn.descent), (18, 0));
+        let d = decoded(drawn.pictures[0].as_ref().unwrap());
+        assert_eq!(d.get_pixel(0, 9).0, [0, 255, 255, 255]);
+        assert_eq!(d.get_pixel(0, 17).0, [0, 0, 0, 0]);
     }
 
     #[test]
-    fn a_color_strike_needs_colour_bitmaps() {
+    fn a_sequence_the_face_ligates_is_one_glyph() {
+        let drawn = color_pictures(&color_face(20), 0, &["A\u{200D}B", "B\u{FE0F}"], 20).unwrap();
+        let joined = drawn.pictures[0].as_ref().unwrap();
+        assert_eq!(joined.width, 20);
+        assert_eq!(decoded(joined).get_pixel(10, 10).0, [0, 255, 0, 255]);
+
+        let presented = drawn.pictures[1].as_ref().unwrap();
+        let pixels = decoded(presented);
+        assert_eq!(presented.width, 20, "the advance, wider than the bitmap");
+        assert_eq!(pixels.get_pixel(5, 10).0, [0, 0, 255, 255]);
+        assert_eq!(pixels.get_pixel(15, 10).0, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_larger_strike_is_resampled() {
+        let drawn = color_pictures(&color_face(40), 0, &["A"], 20).unwrap();
+        assert_eq!((drawn.height, drawn.descent), (20, 2));
+        let a = drawn.pictures[0].as_ref().unwrap();
+        assert_eq!(a.width, 20);
+        assert_eq!(decoded(a).get_pixel(10, 10).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn pictures_need_colour_bitmaps() {
         assert_eq!(
-            color_strike(&outline_face(), 0, &["a"], 20, "X").err(),
+            color_pictures(&outline_face(), 0, &["a"], 20).err(),
             Some(FontError::MissingTable("sbix or CBDT"))
         );
         assert_eq!(
-            color_strike(&color_face(20), 0, &["z"], 20, "X").err(),
+            color_pictures(&color_face(20), 0, &["z"], 20).err(),
             Some(FontError::NothingToKeep)
         );
     }

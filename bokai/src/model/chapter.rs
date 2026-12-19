@@ -146,6 +146,44 @@ impl Chapter {
         node.next_sibling = None;
     }
 
+    /// Put `new`, in order, where `old` sits among its parent's children.
+    /// `old` stays allocated, unlinked; an `old` with no parent is left alone.
+    pub fn replace_with(&mut self, old: NodeId, new: &[NodeId]) {
+        let Some(node) = self.nodes.get(old.0 as usize) else {
+            return;
+        };
+        let (Some(parent), next) = (node.parent, node.next_sibling) else {
+            return;
+        };
+        let (Some(&first), Some(&last)) = (new.first(), new.last()) else {
+            self.detach(old);
+            return;
+        };
+        for pair in new.windows(2) {
+            self.nodes[pair[0].0 as usize].next_sibling = Some(pair[1]);
+        }
+        for &id in new {
+            self.nodes[id.0 as usize].parent = Some(parent);
+        }
+        self.nodes[last.0 as usize].next_sibling = next;
+        if self.nodes[parent.0 as usize].first_child == Some(old) {
+            self.nodes[parent.0 as usize].first_child = Some(first);
+        } else {
+            let mut cursor = self.nodes[parent.0 as usize].first_child;
+            while let Some(id) = cursor {
+                let after = self.nodes[id.0 as usize].next_sibling;
+                if after == Some(old) {
+                    self.nodes[id.0 as usize].next_sibling = Some(first);
+                    break;
+                }
+                cursor = after;
+            }
+        }
+        let node = &mut self.nodes[old.0 as usize];
+        node.parent = None;
+        node.next_sibling = None;
+    }
+
     /// Iterate over children of a node.
     pub fn children(&self, parent: NodeId) -> ChildIter<'_> {
         let first_child = self
@@ -316,6 +354,30 @@ mod tests {
         let root = chapter.node(NodeId::ROOT).unwrap();
         assert_eq!(root.role, Role::Root);
         assert!(root.parent.is_none());
+    }
+
+    #[test]
+    fn replace_with_links_the_new_nodes_in_the_old_ones_place() {
+        let mut chapter = Chapter::new();
+        let para = chapter.alloc_node(Node::new(Role::Paragraph));
+        chapter.append_child(NodeId::ROOT, para);
+        let [a, b, c] = [(); 3].map(|_| chapter.alloc_node(Node::new(Role::Inline)));
+        for id in [a, b, c] {
+            chapter.append_child(para, id);
+        }
+        let [x, y, z] = [(); 3].map(|_| chapter.alloc_node(Node::new(Role::Image)));
+        let order = |chapter: &Chapter| chapter.children(para).collect::<Vec<_>>();
+
+        chapter.replace_with(b, &[x, y]);
+        assert_eq!(order(&chapter), [a, x, y, c]);
+        assert_eq!(chapter.node(x).unwrap().parent, Some(para));
+        assert_eq!(chapter.node(b).unwrap().parent, None);
+
+        chapter.replace_with(a, &[z]);
+        assert_eq!(order(&chapter), [z, x, y, c]);
+
+        chapter.replace_with(c, &[]);
+        assert_eq!(order(&chapter), [z, x, y]);
     }
 
     #[test]

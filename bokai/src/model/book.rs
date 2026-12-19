@@ -2,9 +2,10 @@
 //! [`crate::import::Importer`], with the [`Metadata`], [`TocEntry`],
 //! [`Landmark`] and [`SpineEntry`] it reaches through one surface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Seek, Write};
-use std::path::Path;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use crate::export::{Azw3Exporter, EpubExporter, Exporter, KfxExporter, MarkdownExporter};
@@ -13,9 +14,8 @@ use crate::import::{
 };
 use crate::io::MemorySource;
 use crate::model::resolved::resolve_book_links;
-use crate::model::{AnchorTarget, Chapter, ResolvedLinks};
-
-// ============================================================================
+use crate::model::{AnchorTarget, Chapter, Node, NodeId, ResolvedLinks, Role, TextRange};
+use crate::style::{ComputedStyle, Display, Length, StyleId};
 
 /// Ebook file format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -472,8 +472,6 @@ pub struct Landmark {
     pub target: Option<AnchorTarget>,
 }
 
-// ============================================================================
-
 /// Runtime handle for an ebook: `Book` wraps a format-specific `Importer` and
 /// reaches its metadata, table of contents and content through one surface.
 pub struct Book {
@@ -486,6 +484,178 @@ pub struct Book {
     image_color_mode: crate::jxr::ColorMode,
     /// Worker-thread cap for parallel stages; `0` = the platform's parallelism.
     max_workers: usize,
+    /// Pictures standing in for grapheme clusters ([`Book::set_glyph_pictures`]).
+    glyph_pictures: Option<GlyphPictures>,
+}
+
+/// A picture of one grapheme cluster, set in a book's text in its place: an
+/// inline image `width` by `height` ems with its bottom edge on the baseline
+/// and the cluster as its alt text. See [`Book::set_glyph_pictures`].
+#[derive(Debug, Clone)]
+pub struct GlyphPicture {
+    pub cluster: String,
+    /// A PNG.
+    pub png: Vec<u8>,
+    /// The picture's width, in ems.
+    pub width: f32,
+    /// The picture's height, in ems.
+    pub height: f32,
+}
+
+/// The pictures [`Book::set_glyph_pictures`] installed and the asset paths
+/// they are served at.
+struct GlyphPictures {
+    pictures: Vec<GlyphPicture>,
+    /// `paths[k]` serves `pictures[k]`.
+    paths: Vec<PathBuf>,
+    /// The index into `pictures` of each cluster's picture, the first given.
+    by_cluster: HashMap<String, usize>,
+    /// The backend's assets, then `paths`.
+    assets: Vec<PathBuf>,
+}
+
+/// A piece of a text node's text: a byte range of it, or the index of the
+/// picture standing in for a cluster.
+enum Piece {
+    Text(Range<usize>),
+    Picture(usize),
+}
+
+impl GlyphPictures {
+    /// `pictures`, each served at `glyphs/glyph-<code points>.png`, numbered
+    /// where that path or its file name is among `existing`.
+    fn new(pictures: Vec<GlyphPicture>, existing: &[PathBuf]) -> Self {
+        let names: HashSet<&std::ffi::OsStr> =
+            existing.iter().filter_map(|p| p.file_name()).collect();
+        let mut paths: Vec<PathBuf> = Vec::with_capacity(pictures.len());
+        let mut by_cluster = HashMap::with_capacity(pictures.len());
+        for (k, picture) in pictures.iter().enumerate() {
+            let points: Vec<String> = picture
+                .cluster
+                .chars()
+                .map(|c| format!("{:x}", u32::from(c)))
+                .collect();
+            let stem = format!("glyph-{}", points.join("-"));
+            let path = (1..)
+                .map(|n| match n {
+                    1 => PathBuf::from(format!("glyphs/{stem}.png")),
+                    n => PathBuf::from(format!("glyphs/{stem}-{n}.png")),
+                })
+                .find(|p| {
+                    !existing.contains(p)
+                        && !p.file_name().is_some_and(|name| names.contains(name))
+                        && !paths.contains(p)
+                })
+                .unwrap_or_default();
+            paths.push(path);
+            by_cluster.entry(picture.cluster.clone()).or_insert(k);
+        }
+        let assets = existing.iter().chain(&paths).cloned().collect();
+        Self {
+            pictures,
+            paths,
+            by_cluster,
+            assets,
+        }
+    }
+
+    /// The PNG served at `path`.
+    fn png_at(&self, path: &Path) -> Option<&[u8]> {
+        let k = self.paths.iter().position(|p| p == path)?;
+        Some(&self.pictures[k].png)
+    }
+
+    /// Split every text node of `chapter` around its clusters that have a picture, an inline image
+    /// node of the picture in each one's place, with its parent's inherited style, sized in ems.
+    fn set_in(&self, chapter: &mut Chapter) {
+        use unicode_segmentation::UnicodeSegmentation;
+        let texts: Vec<NodeId> = chapter
+            .iter_dfs()
+            .filter(|&id| {
+                chapter
+                    .node(id)
+                    .is_some_and(|n| n.role == Role::Text && !n.text.is_empty())
+            })
+            .collect();
+        let mut styles: HashMap<(StyleId, u32, u32), StyleId> = HashMap::new();
+        for id in texts {
+            let Some(node) = chapter.node(id).cloned() else {
+                continue;
+            };
+            let text = chapter.text(node.text);
+            let mut pieces = Vec::new();
+            let mut plain = 0;
+            for (at, cluster) in text.grapheme_indices(true) {
+                let Some(&k) = self.by_cluster.get(cluster) else {
+                    continue;
+                };
+                if plain < at {
+                    pieces.push(Piece::Text(plain..at));
+                }
+                pieces.push(Piece::Picture(k));
+                plain = at + cluster.len();
+            }
+            if pieces.is_empty() {
+                continue;
+            }
+            if plain < text.len() {
+                pieces.push(Piece::Text(plain..text.len()));
+            }
+            let parent_style = node
+                .parent
+                .and_then(|p| chapter.node(p))
+                .map_or(StyleId::DEFAULT, |p| p.style);
+            let mut nodes = Vec::with_capacity(pieces.len());
+            for piece in pieces {
+                let new = match piece {
+                    Piece::Text(range) => {
+                        let mut text = Node::text(TextRange::new(
+                            node.text.start + range.start as u32,
+                            (range.end - range.start) as u32,
+                        ));
+                        text.style = node.style;
+                        chapter.alloc_node(text)
+                    }
+                    Piece::Picture(k) => {
+                        let picture = &self.pictures[k];
+                        let key = (
+                            parent_style,
+                            picture.width.to_bits(),
+                            picture.height.to_bits(),
+                        );
+                        let style = match styles.get(&key) {
+                            Some(&style) => style,
+                            None => {
+                                let inherited = chapter
+                                    .styles
+                                    .get(parent_style)
+                                    .map(crate::style::inherit_from_parent)
+                                    .unwrap_or_default();
+                                let style = chapter.styles.intern(ComputedStyle {
+                                    display: Display::Inline,
+                                    width: Length::Em(picture.width),
+                                    height: Length::Em(picture.height),
+                                    ..inherited
+                                });
+                                styles.insert(key, style);
+                                style
+                            }
+                        };
+                        let mut image = Node::new(Role::Image);
+                        image.style = style;
+                        let image = chapter.alloc_node(image);
+                        chapter
+                            .semantics
+                            .set_src(image, &self.paths[k].to_string_lossy());
+                        chapter.semantics.set_alt(image, &picture.cluster);
+                        image
+                    }
+                };
+                nodes.push(new);
+            }
+            chapter.replace_with(id, &nodes);
+        }
+    }
 }
 
 impl Format {
@@ -577,13 +747,7 @@ impl Book {
                 ));
             }
         };
-        Ok(Self {
-            backend,
-            ir_cache: Arc::new(RwLock::new(HashMap::new())),
-            meta_override: None,
-            image_color_mode: crate::jxr::ColorMode::Color,
-            max_workers: 0,
-        })
+        Ok(Self::from_importer(backend))
     }
 
     /// Create a Book from borrowed in-memory bytes with an explicit format,
@@ -619,18 +783,11 @@ impl Book {
                 ));
             }
         };
-        Ok(Self {
-            backend,
-            ir_cache: Arc::new(RwLock::new(HashMap::new())),
-            meta_override: None,
-            image_color_mode: crate::jxr::ColorMode::Color,
-            max_workers: 0,
-        })
+        Ok(Self::from_importer(backend))
     }
 
-    /// A Book over an [`Importer`] the caller built. [`Book::open_format`]
-    /// and [`Book::from_vec`] pick a backend for a [`Format`]; this takes
-    /// any [`Importer`].
+    /// A Book over any [`Importer`] the caller built; [`Book::open_format`] and [`Book::from_vec`]
+    /// pick one for a [`Format`].
     pub fn from_importer(backend: Box<dyn Importer>) -> Self {
         Self {
             backend,
@@ -638,6 +795,7 @@ impl Book {
             meta_override: None,
             image_color_mode: crate::jxr::ColorMode::Color,
             max_workers: 0,
+            glyph_pictures: None,
         }
     }
 
@@ -682,6 +840,15 @@ impl Book {
         self.image_color_mode = mode;
     }
 
+    /// Set `pictures` in the text in place of their grapheme clusters, as inline images, for every
+    /// later chapter load and export, the PNGs served as assets under `glyphs/`. An empty list sets
+    /// none.
+    pub fn set_glyph_pictures(&mut self, pictures: Vec<GlyphPicture>) {
+        self.clear_cache();
+        self.glyph_pictures = (!pictures.is_empty())
+            .then(|| GlyphPictures::new(pictures, self.backend.list_assets()));
+    }
+
     /// Table of contents.
     pub fn toc(&self) -> &[TocEntry] {
         self.backend.toc()
@@ -721,7 +888,11 @@ impl Book {
     /// Load a chapter as normalized IR: its HTML and any linked or inline CSS,
     /// parsed into a tree.
     pub fn load_chapter(&mut self, id: ChapterId) -> io::Result<Chapter> {
-        self.backend.load_chapter(id)
+        let mut chapter = self.backend.load_chapter(id)?;
+        if let Some(pictures) = &self.glyph_pictures {
+            pictures.set_in(&mut chapter);
+        }
+        Ok(chapter)
     }
 
     /// Load a chapter as IR, holding each parsed chapter in an [`Arc`] cache keyed by
@@ -739,7 +910,7 @@ impl Book {
         }
 
         // Slow path: load chapter (no lock held during IO)
-        let chapter = self.backend.load_chapter(id)?;
+        let chapter = self.load_chapter(id)?;
         let chapter_arc = Arc::new(chapter);
 
         // Write to cache
@@ -776,7 +947,11 @@ impl Book {
                 .write()
                 .map_err(|_| io::Error::other("IR cache lock poisoned"))?;
             for (id, chapter) in misses.iter().zip(loaded) {
-                cache.insert(*id, Arc::new(chapter?));
+                let mut chapter = chapter?;
+                if let Some(pictures) = &self.glyph_pictures {
+                    pictures.set_in(&mut chapter);
+                }
+                cache.insert(*id, Arc::new(chapter));
             }
         }
 
@@ -928,12 +1103,32 @@ impl Book {
 
     /// Load an asset by path.
     pub fn load_asset(&mut self, path: &Path) -> io::Result<Vec<u8>> {
-        self.backend.load_asset(path)
+        match self.glyph_pictures.as_ref().and_then(|g| g.png_at(path)) {
+            Some(png) => Ok(png.to_vec()),
+            None => self.backend.load_asset(path),
+        }
     }
 
     /// Load several assets, one result per input path, in parallel where the `Importer` can.
     pub fn load_assets(&mut self, paths: &[std::path::PathBuf]) -> Vec<io::Result<Vec<u8>>> {
-        self.backend.load_assets(paths)
+        let Some(pictures) = &self.glyph_pictures else {
+            return self.backend.load_assets(paths);
+        };
+        let theirs: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| pictures.png_at(p).is_none())
+            .cloned()
+            .collect();
+        let mut loaded = self.backend.load_assets(&theirs).into_iter();
+        paths
+            .iter()
+            .map(|p| match pictures.png_at(p) {
+                Some(png) => Ok(png.to_vec()),
+                None => loaded
+                    .next()
+                    .unwrap_or_else(|| Err(io::Error::other("asset not loaded"))),
+            })
+            .collect()
     }
 
     /// The same assets as the source stores them, each with its declared
@@ -942,25 +1137,58 @@ impl Book {
         &mut self,
         paths: &[std::path::PathBuf],
     ) -> Vec<io::Result<(Vec<u8>, Option<String>)>> {
-        self.backend.load_assets_stored(paths)
+        let Some(pictures) = &self.glyph_pictures else {
+            return self.backend.load_assets_stored(paths);
+        };
+        let theirs: Vec<PathBuf> = paths
+            .iter()
+            .filter(|p| pictures.png_at(p).is_none())
+            .cloned()
+            .collect();
+        let mut loaded = self.backend.load_assets_stored(&theirs).into_iter();
+        paths
+            .iter()
+            .map(|p| match pictures.png_at(p) {
+                Some(png) => Ok((png.to_vec(), None)),
+                None => loaded
+                    .next()
+                    .unwrap_or_else(|| Err(io::Error::other("asset not loaded"))),
+            })
+            .collect()
     }
 
     /// List all assets.
     pub fn list_assets(&self) -> &[std::path::PathBuf] {
-        self.backend.list_assets()
+        match &self.glyph_pictures {
+            Some(pictures) => &pictures.assets,
+            None => self.backend.list_assets(),
+        }
     }
 
     /// The authoritative asset list for a normalized EPUB export (`None`
     /// when the importer defers to the assets the content references).
     pub fn bundled_assets(&self) -> Option<Vec<std::path::PathBuf>> {
-        self.backend.bundled_assets()
+        let mut assets = self.backend.bundled_assets()?;
+        if let Some(pictures) = &self.glyph_pictures {
+            assets.extend(pictures.paths.iter().cloned());
+        }
+        Some(assets)
     }
 
     /// [`Self::bundled_assets`] with each entry's predicted media type and
     /// declared pixel size, without loading any of them — see
     /// [`AssetInfo`](crate::import::AssetInfo).
     pub fn asset_manifest(&mut self) -> Option<Vec<crate::import::AssetInfo>> {
-        self.backend.asset_manifest()
+        let mut manifest = self.backend.asset_manifest()?;
+        if let Some(pictures) = &self.glyph_pictures {
+            manifest.extend(pictures.paths.iter().map(|path| crate::import::AssetInfo {
+                path: path.clone(),
+                media_type: "image/png".to_string(),
+                width: None,
+                height: None,
+            }));
+        }
+        Some(manifest)
     }
 
     /// The `@font-face` rules the CSS files declare, mapping a font family name to its
@@ -969,10 +1197,11 @@ impl Book {
         self.backend.font_faces()
     }
 
-    /// Whether an HTML-based export takes the normalized route: true for a
-    /// binary source such as KFX, whose raw content is not HTML.
+    /// Whether an HTML-based export takes the normalized route: true for a binary source such as
+    /// KFX, whose raw content is not HTML, and for a book with
+    /// [glyph pictures][Book::set_glyph_pictures], which only its IR chapters hold.
     pub fn requires_normalized_export(&self) -> bool {
-        self.backend.requires_normalized_export()
+        self.glyph_pictures.is_some() || self.backend.requires_normalized_export()
     }
 
     /// The book's reading-position scale, or `None` when the source defines
@@ -1026,8 +1255,6 @@ impl Book {
     }
 }
 
-// ============================================================================
-
 impl TocEntry {
     pub fn new(title: impl Into<String>, href: impl Into<String>) -> Self {
         Self {
@@ -1043,6 +1270,160 @@ impl TocEntry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-document EPUB 3 with `body` as its document's body.
+    fn epub_of(body: &str) -> Vec<u8> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut put = |name: &str, data: &str| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(data.as_bytes()).unwrap();
+        };
+        put("mimetype", "application/epub+zip");
+        put(
+            "META-INF/container.xml",
+            r#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        );
+        put(
+            "content.opf",
+            r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:5f1d1a7e-2b3c-4d5e-8f90-a1b2c3d4e5f6</dc:identifier><dc:title>Pictures</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+        );
+        put(
+            "c.xhtml",
+            &format!(
+                r#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title></head><body>{body}</body></html>"#
+            ),
+        );
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// A 4×4 grey PNG.
+    fn grey_png() -> Vec<u8> {
+        use image::codecs::png::PngEncoder;
+        use image::{ExtendedColorType, ImageEncoder};
+        let mut out = Vec::new();
+        PngEncoder::new(&mut out)
+            .write_image(&[200u8; 4 * 4 * 3], 4, 4, ExtendedColorType::Rgb8)
+            .unwrap();
+        out
+    }
+
+    fn grinning() -> GlyphPicture {
+        GlyphPicture {
+            cluster: "😀".to_string(),
+            png: grey_png(),
+            width: 1.0,
+            height: 1.0,
+        }
+    }
+
+    #[test]
+    fn glyph_pictures_take_the_place_of_their_clusters() {
+        let epub = epub_of(r#"<p style="font-size: 2em">Hi 😀 there😀</p>"#);
+        let mut book = Book::from_bytes(&epub, Format::Epub).unwrap();
+        book.set_glyph_pictures(vec![grinning()]);
+        let id = book.spine()[0].id;
+        let chapter = book.load_chapter(id).unwrap();
+        let para = chapter
+            .iter_dfs()
+            .find(|&n| chapter.node(n).unwrap().role == Role::Paragraph)
+            .unwrap();
+        let children: Vec<NodeId> = chapter.children(para).collect();
+        let shape: Vec<String> = children
+            .iter()
+            .map(|&k| {
+                let n = chapter.node(k).unwrap();
+                match n.role {
+                    Role::Text => chapter.text(n.text).to_string(),
+                    Role::Image => format!("[{}]", chapter.semantics.alt(k).unwrap()),
+                    role => format!("{role:?}"),
+                }
+            })
+            .collect();
+        assert_eq!(shape, ["Hi ", "[😀]", " there", "[😀]"]);
+
+        let image = children[1];
+        assert_eq!(chapter.semantics.src(image), Some("glyphs/glyph-1f600.png"));
+        let style = chapter
+            .styles
+            .get(chapter.node(image).unwrap().style)
+            .unwrap();
+        let para_style = chapter
+            .styles
+            .get(chapter.node(para).unwrap().style)
+            .unwrap();
+        assert_eq!(style.display, Display::Inline);
+        assert_eq!(
+            (style.width, style.height),
+            (Length::Em(1.0), Length::Em(1.0))
+        );
+        assert_eq!(
+            style.font_size, para_style.font_size,
+            "inherited from the paragraph"
+        );
+
+        let path = PathBuf::from("glyphs/glyph-1f600.png");
+        assert!(book.list_assets().contains(&path));
+        assert_eq!(book.load_asset(&path).unwrap(), grey_png());
+        assert_eq!(
+            book.load_assets(std::slice::from_ref(&path))[0]
+                .as_ref()
+                .unwrap(),
+            &grey_png()
+        );
+        assert!(book.requires_normalized_export());
+
+        book.set_glyph_pictures(Vec::new());
+        assert!(!book.list_assets().contains(&path));
+        let chapter = book.load_chapter(id).unwrap();
+        assert!(
+            !chapter
+                .iter_dfs()
+                .any(|n| chapter.node(n).unwrap().role == Role::Image)
+        );
+    }
+
+    #[test]
+    fn glyph_pictures_export_to_kfx_as_inline_images() {
+        use crate::formats::kfx::ion::IonValue;
+        use crate::formats::kfx::symbols::KfxSymbol;
+        fn inline_images(ion: &IonValue) -> usize {
+            let is = |fields: &[(u64, IonValue)], id: KfxSymbol, value: KfxSymbol| {
+                fields.iter().any(|(f, v)| {
+                    *f == id as u64 && matches!(v, IonValue::Symbol(s) if *s == value as u64)
+                })
+            };
+            match ion {
+                IonValue::Struct(fields) => {
+                    let own = is(fields, KfxSymbol::Type, KfxSymbol::Image)
+                        && is(fields, KfxSymbol::Render, KfxSymbol::Inline);
+                    usize::from(own) + fields.iter().map(|(_, v)| inline_images(v)).sum::<usize>()
+                }
+                IonValue::List(items) => items.iter().map(inline_images).sum(),
+                IonValue::Annotated(_, inner) => inline_images(inner),
+                _ => 0,
+            }
+        }
+        let epub = epub_of("<p>😀😀</p><p>Hi 😀</p>");
+        let mut book = Book::from_bytes(&epub, Format::Epub).unwrap();
+        book.set_glyph_pictures(vec![grinning()]);
+        let mut kfx = std::io::Cursor::new(Vec::new());
+        book.export(Format::Kfx, &mut kfx).unwrap();
+        let data = crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap();
+        let images: usize = data
+            .by_type
+            .values()
+            .flat_map(|fragments| fragments.values())
+            .map(inline_images)
+            .sum();
+        assert_eq!(images, 3);
+        let resources = data
+            .by_type
+            .get(&(KfxSymbol::ExternalResource as u64))
+            .map_or(0, |fragments| fragments.len());
+        assert_eq!(resources, 1, "one resource serves every occurrence");
+    }
 
     #[test]
     fn a_sort_key_survives_a_reordering_of_the_same_name() {

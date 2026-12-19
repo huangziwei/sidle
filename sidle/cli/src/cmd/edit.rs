@@ -89,7 +89,7 @@ pub enum EditOp {
         #[command(flatten)]
         apply: Apply,
     },
-    /// Embed fonts from this computer for the characters no Kindle font draws, and print which font draws which.
+    /// Embed fonts from this computer for the characters no Kindle font draws, remove fonts that draw nothing on a Kindle, and print which font draws which.
     EmbedFonts {
         /// Report the plan without writing.
         #[arg(long)]
@@ -187,7 +187,7 @@ fn embed_fonts(
     };
     ctx.report(&report, || {
         let plan = &report.plan;
-        if plan.faces.is_empty() && plan.unresolved.is_empty() {
+        if plan.faces.is_empty() && plan.unresolved.is_empty() && plan.inert.is_empty() {
             println!("a Kindle font or a font the book ships draws every character");
             return;
         }
@@ -195,7 +195,7 @@ fn embed_fonts(
             let how = match face.embedding {
                 editor::Embedding::Subset => "subset",
                 editor::Embedding::Whole => "whole face",
-                editor::Embedding::ColorStrike => "colour strike",
+                editor::Embedding::Pictures => "pictures in the KFX",
             };
             println!("{} ({how}) {}", face.family, face.path);
             for c in &face.clusters {
@@ -208,11 +208,17 @@ fn embed_fonts(
                 println!("  {}  {}  x{}", c.text, c.code_points, c.count);
             }
         }
-        for f in &report.embedded {
-            println!("  added    {} ({} bytes)", f.member, f.size);
+        if !plan.inert.is_empty() {
+            println!("draws nothing on a Kindle");
+            for font in &plan.inert {
+                println!("  {font}");
+            }
         }
-        if let Some(sheet) = &report.stylesheet {
-            println!("  added    {sheet}");
+        for m in &report.added {
+            println!("  added    {} ({} bytes)", m.member, m.size);
+        }
+        for member in &report.removed {
+            println!("  removed  {member}");
         }
         for n in &report.notes {
             println!("  {n}");

@@ -516,11 +516,10 @@ pub fn restore(
     })
 }
 
-/// The size of the colour strike embedded for emoji, in pixels per em.
-const STRIKE_PPEM: u16 = 96;
+/// The size of the pictures drawn from colour faces, in pixels per em.
+const PICTURE_PPEM: u16 = 160;
 
-/// The largest font file a face with cubic outlines is embedded from. Such a
-/// face goes into the book whole, not cut down to the characters it draws.
+/// The largest font file a face with cubic outlines embeds whole from.
 const MAX_WHOLE_FACE: usize = 8 << 20;
 
 /// A grapheme cluster of a book's text and how often it occurs.
@@ -532,16 +531,16 @@ pub struct GlyphCluster {
     pub code_points: String,
 }
 
-/// How an installed face goes into a book.
+/// How an installed face draws a book's clusters on a Kindle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Embedding {
-    /// Its outlines, cut down to the glyphs its clusters reach.
+    /// Its outlines, cut down to the glyphs its clusters reach, in the EPUB.
     Subset,
-    /// The whole face.
+    /// The whole face, embedded in the EPUB.
     Whole,
-    /// Its colour bitmaps, as one strike of uncompressed pixels.
-    ColorStrike,
+    /// A picture of each cluster from its colour art, in the KFX only ([`kindle_pictures`]).
+    Pictures,
 }
 
 /// An installed face and the clusters it is to draw.
@@ -567,21 +566,23 @@ pub struct GlyphPlan {
     pub faces: Vec<PlannedFace>,
     /// Clusters no installed face draws.
     pub unresolved: Vec<GlyphCluster>,
+    /// The book's font members that draw nothing on a Kindle, which an embedding removes.
+    pub inert: Vec<String>,
 }
 
-/// A font member an embedding added to a book.
+/// A member an embedding added to a book: a font or the stylesheet.
 #[derive(Debug, Clone, Serialize)]
-pub struct EmbeddedFont {
+pub struct AddedMember {
     pub member: String,
+    pub media_type: String,
     pub size: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct EmbedReport {
     pub plan: GlyphPlan,
-    pub embedded: Vec<EmbeddedFont>,
-    /// The stylesheet declaring the embedded faces.
-    pub stylesheet: Option<String>,
+    pub added: Vec<AddedMember>,
+    pub removed: Vec<String>,
     pub notes: Vec<String>,
     pub written: bool,
 }
@@ -590,13 +591,47 @@ pub struct EmbedReport {
 /// draws.
 pub fn glyph_plan(book: &BookRow) -> Result<GlyphPlan> {
     let (_, pkg) = epub_source(book)?;
-    plan_glyphs(&pkg, &installed_fonts())
+    Ok(plan_glyphs(&pkg)?.0)
 }
 
-/// Embeds the faces [`glyph_plan`] finds into `book`'s source: each cut down
-/// to the characters it draws (colour emoji as a strike of uncompressed
-/// pixels, which a Kindle draws without a PNG decoder) and pinned to them.
-/// The result goes to `out` when given, and replaces the source when `write`.
+/// Pictures of the clusters of the EPUB at `epub` that [`glyph_plan`] gives to colour faces,
+/// drawn from those faces, for [`bokai::Book::set_glyph_pictures`]. A cluster its face draws
+/// no picture of is left out.
+pub fn kindle_pictures(epub: &std::path::Path) -> Result<Vec<bokai::GlyphPicture>> {
+    let bytes = std::fs::read(epub).with_context(|| format!("read {}", epub.display()))?;
+    let pkg = EpubPackage::parse(&bytes).with_context(|| format!("open {}", epub.display()))?;
+    let (plan, fonts) = plan_glyphs(&pkg)?;
+    let mut pictures = Vec::new();
+    for face in plan
+        .faces
+        .iter()
+        .filter(|f| f.embedding == Embedding::Pictures)
+    {
+        let clusters: Vec<String> = face.clusters.iter().map(|c| c.text.clone()).collect();
+        let drawn = fonts
+            .with_face_data(face.id, |data, index| {
+                bokai::font::color_pictures(data, index, &clusters, PICTURE_PPEM)
+            })
+            .with_context(|| format!("read {}", face.path))?
+            .with_context(|| format!("draw {} from {}", face.family, face.path))?;
+        let em = f32::from(drawn.ppem);
+        for (cluster, picture) in clusters.into_iter().zip(drawn.pictures) {
+            if let Some(picture) = picture {
+                pictures.push(bokai::GlyphPicture {
+                    cluster,
+                    png: picture.png,
+                    width: picture.width as f32 / em,
+                    height: drawn.height as f32 / em,
+                });
+            }
+        }
+    }
+    Ok(pictures)
+}
+
+/// Embeds the outline faces [`glyph_plan`] finds into `book`'s source, each cut down to the
+/// characters it draws, and removes the book's fonts that draw nothing on a Kindle. The result
+/// goes to `out` when given, and replaces the source when `write`.
 pub fn embed_fonts(
     conn: &Connection,
     book: &BookRow,
@@ -604,10 +639,12 @@ pub fn embed_fonts(
     out: Option<&std::path::Path>,
 ) -> Result<EmbedReport> {
     let (path, mut pkg) = epub_source(book)?;
-    let fonts = installed_fonts();
-    let plan = plan_glyphs(&pkg, &fonts)?;
-    let mut faces = Vec::with_capacity(plan.faces.len());
+    let (plan, fonts) = plan_glyphs(&pkg)?;
+    let mut faces = Vec::new();
     for face in &plan.faces {
+        if face.embedding == Embedding::Pictures {
+            continue;
+        }
         let clusters: Vec<String> = face.clusters.iter().map(|c| c.text.clone()).collect();
         let (family, file_name) = embedded_names(face);
         let data = fonts
@@ -628,33 +665,32 @@ pub fn embed_fonts(
     } else {
         epub::embed_fonts(&mut pkg, &faces).context("embed the fonts")?
     };
+    let removal =
+        epub::remove_fonts(&mut pkg, &plan.inert).context("remove fonts that draw nothing")?;
     let bytes = pkg.to_bytes().context("repackage the EPUB")?;
     if let Some(out) = out {
         std::fs::write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
     }
-    let written = write && !changes.is_empty();
+    let written = write && !(changes.is_empty() && removal.is_empty());
     if written {
         source::commit(conn, book.id, Source::Epub, &path, &bytes)?;
     }
-    let embedded = changes
+    let added = changes
         .added
         .iter()
-        .filter(|(_, media_type)| media_type != "text/css")
-        .map(|(member, _)| EmbeddedFont {
+        .map(|(member, media_type)| AddedMember {
             member: member.clone(),
+            media_type: media_type.clone(),
             size: pkg.get(member).map_or(0, <[u8]>::len),
         })
         .collect();
-    let stylesheet = changes
-        .added
-        .iter()
-        .find(|(_, media_type)| media_type == "text/css")
-        .map(|(member, _)| member.clone());
+    let mut notes = changes.notes;
+    notes.extend(removal.notes);
     Ok(EmbedReport {
         plan,
-        embedded,
-        stylesheet,
-        notes: changes.notes,
+        added,
+        removed: removal.removed,
+        notes,
         written,
     })
 }
@@ -672,19 +708,26 @@ fn epub_source(book: &BookRow) -> Result<(String, EpubPackage)> {
     Ok((path, pkg))
 }
 
-/// The fonts installed on this computer.
-fn installed_fonts() -> fontdb::Database {
+/// The plan for `pkg`, and the fonts installed on this computer that its faces
+/// index: none when every cluster has a Kindle font or a face the book ships.
+fn plan_glyphs(pkg: &EpubPackage) -> Result<(GlyphPlan, fontdb::Database)> {
     let mut fonts = fontdb::Database::new();
-    fonts.load_system_fonts();
-    fonts
-}
-
-fn plan_glyphs(pkg: &EpubPackage, fonts: &fontdb::Database) -> Result<GlyphPlan> {
-    let clusters = epub::uncovered_clusters(pkg, bokai::formats::kfx::device_glyphs::draws_cluster)
-        .context("read the book's text")?;
+    let inert = epub::fonts_drawing_nothing(pkg, bokai::formats::kfx::device_glyphs::draws_from)
+        .context("read the book's fonts")?;
+    let clusters = epub::uncovered_clusters(
+        pkg,
+        bokai::formats::kfx::device_glyphs::draws_cluster,
+        bokai::formats::kfx::device_glyphs::draws_with,
+    )
+    .context("read the book's text")?;
     if clusters.is_empty() {
-        return Ok(GlyphPlan::default());
+        let plan = GlyphPlan {
+            inert,
+            ..GlyphPlan::default()
+        };
+        return Ok((plan, fonts));
     }
+    fonts.load_system_fonts();
     let texts: Vec<&str> = clusters.iter().map(|c| c.text.as_str()).collect();
     let mut css = String::new();
     for m in epub::members(pkg).context("read the package manifest")? {
@@ -710,7 +753,7 @@ fn plan_glyphs(pkg: &EpubPackage, fonts: &fontdb::Database) -> Result<GlyphPlan>
         }
     }
     let (picks, unresolved) = resolve(&texts, &candidates);
-    Ok(GlyphPlan {
+    let plan = GlyphPlan {
         faces: picks
             .into_iter()
             .map(|(i, covered)| {
@@ -720,7 +763,7 @@ fn plan_glyphs(pkg: &EpubPackage, fonts: &fontdb::Database) -> Result<GlyphPlan>
                     path: c.path.clone(),
                     index: c.index,
                     embedding: match c.kind {
-                        Kind::Color => Embedding::ColorStrike,
+                        Kind::Color => Embedding::Pictures,
                         Kind::TrueType => Embedding::Subset,
                         Kind::Cff => Embedding::Whole,
                     },
@@ -737,7 +780,9 @@ fn plan_glyphs(pkg: &EpubPackage, fonts: &fontdb::Database) -> Result<GlyphPlan>
             .iter()
             .map(|&k| glyph_cluster(&clusters[k]))
             .collect(),
-    })
+        inert,
+    };
+    Ok((plan, fonts))
 }
 
 fn glyph_cluster(cluster: &epub::TextCluster) -> GlyphCluster {
@@ -859,13 +904,9 @@ fn installed_face(
     })
 }
 
-/// Which candidates draw which clusters, and the clusters none draws.
-///
-/// Emoji go to colour faces first. What is left of them then goes, with every
-/// other cluster, to faces with outlines: TrueType faces, and faces with cubic
-/// outlines whose file is small enough to embed whole. Each pass takes one
-/// face at a time, the best by [`preference`] among those drawing a cluster
-/// not yet assigned, until none does.
+/// Which candidates draw which clusters, and the clusters none draws. Emoji go to colour faces
+/// first, the rest to outline faces (TrueType, or cubic within [`MAX_WHOLE_FACE`]); each pass
+/// takes the best face by [`preference`] drawing an unassigned cluster, until none does.
 fn resolve(texts: &[&str], candidates: &[InstalledFace]) -> (Vec<(usize, Vec<usize>)>, Vec<usize>) {
     let mut picks = Vec::new();
     let emoji: BTreeSet<usize> = (0..texts.len())
@@ -915,10 +956,9 @@ fn take_faces(
     }
 }
 
-/// Orders two candidates as picks, the better last: a family the book's
-/// stylesheets name, then more clusters drawn, TrueType outlines (cut down
-/// rather than embedded whole), an upright face, a weight nearer regular, a
-/// smaller font file, and last family, path and face index.
+/// Orders two candidates as picks, the better last: a family the book's stylesheets name, then
+/// more clusters drawn, TrueType outlines, an upright face, a weight nearer regular, a smaller
+/// font file, and last family, path and face index.
 fn preference(
     a: &InstalledFace,
     a_gain: usize,
@@ -937,9 +977,8 @@ fn preference(
         .then(b.index.cmp(&a.index))
 }
 
-/// The family an embedded face is declared under, and its file name. A face
-/// cut down to some characters is named as a subset, so it never stands in
-/// for the installed family where the book is read.
+/// The family an embedded face is declared under, and its file name: a subset's carry `Subset`,
+/// apart from the installed family's.
 fn embedded_names(face: &PlannedFace) -> (String, String) {
     let stem: String = face
         .post_script_name
@@ -951,12 +990,13 @@ fn embedded_names(face: &PlannedFace) -> (String, String) {
     } else {
         stem
     };
-    match face.embedding {
-        Embedding::Whole => (face.family.clone(), format!("{stem}.otf")),
-        Embedding::Subset | Embedding::ColorStrike => (
+    if face.embedding == Embedding::Whole {
+        (face.family.clone(), format!("{stem}.otf"))
+    } else {
+        (
             format!("{} Subset", face.family),
             format!("{stem}-Subset.ttf"),
-        ),
+        )
     }
 }
 
@@ -967,16 +1007,11 @@ fn face_data(
     clusters: &[String],
     family: &str,
 ) -> Result<Vec<u8>, bokai::font::FontError> {
-    match embedding {
-        Embedding::Subset => {
-            let chars: BTreeSet<char> = clusters.iter().flat_map(|c| c.chars()).collect();
-            bokai::font::subset(data, index, &chars, family)
-        }
-        Embedding::Whole => bokai::font::extract(data, index, family),
-        Embedding::ColorStrike => {
-            bokai::font::color_strike(data, index, clusters, STRIKE_PPEM, family)
-        }
+    if embedding == Embedding::Whole {
+        return bokai::font::extract(data, index, family);
     }
+    let chars: BTreeSet<char> = clusters.iter().flat_map(|c| c.chars()).collect();
+    bokai::font::subset(data, index, &chars, family)
 }
 
 #[cfg(test)]
@@ -1042,6 +1077,15 @@ mod tests {
         zip.start_file("OEBPS/style.css", deflated).unwrap();
         zip.write_all(b"p { color: red }").unwrap();
         zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_book_a_kindle_draws_whole_takes_no_pictures() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("book.epub");
+        std::fs::write(&path, tiny_epub()).unwrap();
+        assert!(kindle_pictures(&path).unwrap().is_empty());
+        assert!(kindle_pictures(&tmp.path().join("missing.epub")).is_err());
     }
 
     #[test]

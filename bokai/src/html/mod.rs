@@ -7,7 +7,7 @@ pub mod panels;
 mod transform;
 mod tree_sink;
 
-// The collapsible white-space characters.
+/// True for the collapsible white-space characters.
 pub(crate) fn is_html_whitespace(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\n' | '\x0C' | '\r')
 }
@@ -133,7 +133,7 @@ pub(crate) fn extract_stylesheets_from_dom(dom: &ArenaDom) -> (Vec<String>, Vec<
             }
         }
 
-        // Reverse push keeps document order on pop.
+        // `.rev()` leaves the first child on top of `stack`.
         let children: Vec<_> = dom.children(id).collect();
         for child in children.into_iter().rev() {
             stack.push(child);
@@ -289,6 +289,24 @@ pub fn css_import_targets(src: &str, base: &str) -> Vec<String> {
     targets
 }
 
+/// The targets of the `url(` functions in `value`, as written.
+pub(crate) fn css_urls(value: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut i = 0;
+    while let Some(at) = value[i..].find(['u', 'U']) {
+        let pos = i + at;
+        if starts_with_ignore_case(&value[pos..], "url(")
+            && let Some((url, end)) = url_function(value, pos)
+        {
+            urls.push(url.to_string());
+            i = end;
+        } else {
+            i = pos + 1;
+        }
+    }
+    urls
+}
+
 fn quoted_url(src: &str, q_pos: usize) -> Option<(&str, usize)> {
     let bytes = src.as_bytes();
     let quote = bytes[q_pos];
@@ -341,6 +359,17 @@ mod tests {
         assert_eq!(requested, vec!["OEBPS/Styles/style0007.css"]);
         assert!(out.contains(".vrtl"));
         assert!(out.contains("body {}"));
+    }
+
+    #[test]
+    fn css_urls_reads_every_url_function() {
+        assert_eq!(
+            css_urls(
+                "url(\"a b.ttf\") format(\"truetype\"), local(Foo), URL( c.woff ), url('d.otf?#iefix')"
+            ),
+            vec!["a b.ttf", "c.woff", "d.otf?#iefix"]
+        );
+        assert!(css_urls("local(\"Unicode\")").is_empty());
     }
 
     #[test]
@@ -575,7 +604,7 @@ mod tests {
 
     #[test]
     fn test_xhtml_self_closing_script_preserves_content() {
-        // html5ever reads a self-closing `<script/>` as an open script element.
+        // `<script src="book.js"/>` closes itself in XHTML and stays open in HTML.
         let html = r#"<html xmlns="http://www.w3.org/1999/xhtml">
             <head>
                 <script src="book.js"/>

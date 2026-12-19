@@ -29,7 +29,7 @@ pub fn validate(bytes: &[u8]) -> Report {
                 }),
             }
         } else {
-            // EPUB: structural conformance (epubcheck replacement) + TOC audit.
+            // EPUB: structural conformance + TOC audit.
             report
                 .findings
                 .extend(epub::validate(bytes).into_findings());
@@ -47,7 +47,7 @@ pub fn validate(bytes: &[u8]) -> Report {
 }
 
 /// The KFX side of [`validate`]: structural checks (rules 1–9) plus the
-/// cross-format TOC audit (rule 10), over one already-merged container.
+/// cross-format TOC audit (rule 10), over one merged container.
 /// Both `kfx::validate` and the TOC audit load the container once each.
 fn validate_kfx(bytes: &[u8]) -> Vec<Finding> {
     let mut findings = kfx::validate(bytes);
@@ -85,7 +85,7 @@ pub fn added_errors(before: &[u8], after: &[u8]) -> Vec<Finding> {
         .filter(|f| match budget.get_mut(&key(f)) {
             Some(n) if *n > 0 => {
                 *n -= 1;
-                false // already present before the edit
+                false // present before the edit
             }
             _ => true,
         })
@@ -166,6 +166,7 @@ fn glyph_findings(bytes: &[u8]) -> Vec<Finding> {
     let Ok(clusters) = crate::formats::epub::uncovered_clusters(
         &pkg,
         crate::formats::kfx::device_glyphs::draws_cluster,
+        crate::formats::kfx::device_glyphs::draws_with,
     ) else {
         return Vec::new();
     };

@@ -38,7 +38,7 @@ fn cascade_bucket(rule: &MatchedRule) -> u8 {
 }
 
 /// Copy the CSS-inherited properties of `parent` onto `ComputedStyle::default()`.
-fn inherit_from_parent(parent: &ComputedStyle) -> ComputedStyle {
+pub(crate) fn inherit_from_parent(parent: &ComputedStyle) -> ComputedStyle {
     ComputedStyle {
         font_size: parent.font_size,
         font_weight: parent.font_weight,

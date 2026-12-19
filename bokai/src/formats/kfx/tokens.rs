@@ -7,9 +7,7 @@ use std::collections::HashMap;
 /// A token in the KFX content stream.
 #[derive(Debug, Clone, PartialEq)]
 pub enum KfxToken {
-    /// Start of an element (container, paragraph, etc.). Boxed: an element
-    /// carries every attribute a KFX element can, and inlining it would make
-    /// every token in the stream that wide.
+    /// Start of an element, boxed: an `ElementStart` holds every attribute a KFX element can.
     StartElement(Box<ElementStart>),
     /// End of an element
     EndElement,
@@ -48,65 +46,45 @@ pub struct ElementStart {
     pub content_ref: Option<ContentRef>,
     /// Inline style events (spans within text content).
     pub style_events: Vec<SpanStart>,
-    /// Pre-transformed KFX attributes (field_id, value_string).
-    /// Populated during export by schema.export_attributes().
+    /// Pre-transformed KFX attributes (field_id, value_string), set on export.
     pub kfx_attrs: Vec<(u64, String)>,
-    /// KFX style symbol ID for this element.
-    /// Populated during export after registering the node's style.
+    /// KFX style symbol ID for this element, set on export from the node's registered style.
     pub style_symbol: Option<u64>,
-    /// Style name reference (for import lookup).
-    /// Populated during import from the element's `style` field.
+    /// Style name, set on import from the element's `style` field.
     pub style_name: Option<String>,
-    /// Whether this element needs a container wrapper for borders to render.
-    /// KFX requires block elements with borders to be `type: container` with
-    /// nested `type: text` for content. Set during export by checking IR style.
+    /// Whether a bordered block becomes a `type: container` around a nested `type: text`.
     pub needs_container_wrapper: bool,
     /// Whether this element has block-level children (vs. only inline/text).
     pub has_block_children: bool,
-    /// `layout` symbol for a bordered `type: container` — the block-progression
-    /// axis of its children, keyed to the box's own (inheritance-resolved)
-    /// writing mode: `horizontal` for vertical text (縦書き), `vertical` for
-    /// horizontal-tb.
+    /// A bordered container's `layout`: `horizontal` in vertical writing (縦書き), else `vertical`.
     pub container_layout: Option<u64>,
-    /// CSS declarations converted from the content element's own outer
-    /// fields (as opposed to its named `$style` entity) — writing-mode
-    /// resets, per-image sizing, etc.
+    /// CSS declarations from the element's own fields (writing-mode resets, per-image sizing).
     pub inline_style: Vec<(String, String)>,
-    /// Whether the element declares `render: inline` (KFX `$601 = $283`) —
-    /// an inline-flow replaced element (glyph image). Populated during
-    /// import; inline images never get a block wrapper.
+    /// Whether the element declares `render: inline` (`$601 = $283`): set in a line like a glyph.
     pub render_inline: bool,
     /// Whether the KFX content type is `$271 image`.
     pub is_image: bool,
-    /// `$761 layout_hints` carried on the content element's own fields
-    /// ("heading" / "figure" / "caption").
+    /// `$761 layout_hints` from the element's own fields ("heading" / "figure" / "caption").
     pub layout_hints: Vec<String>,
     /// `$790 yj.semantics.heading_level` from the element's own fields.
     pub heading_level: Option<String>,
-    /// The element id the source gave this node (`$155 id`). Preserving it keeps a
-    /// device's annotations and reading position on the same words after a rebuild.
+    /// The element id the source gave this node (`$155 id`), reused on export.
     pub source_element: Option<i64>,
-    /// `$696 word_boundary_list` as the source stated it: a run-length list over the
-    /// element's offset space, summing to its span. Carried through as provenance —
-    /// bokai has no segmenter to generate one where the source states none.
+    /// `$696 word_boundary_list` as the source stated it, run lengths summing to the element's span.
     pub word_boundaries: Vec<i64>,
-    /// `$148 table_column_span` / `$149 table_row_span` — how many grid
+    /// `$148 table_column_span` / `$149 table_row_span`: the grid columns / rows a cell spans.
     pub column_span: Option<u32>,
     pub row_span: Option<u32>,
-    /// `$152 column_format` for a table: one entry per column, the column
-    /// geometry KFX states on the table itself. The IR's `<colgroup>`
-    /// collapses into it. Empty for every other element.
+    /// `$152 column_format`: a table's column geometry, one entry per column; else empty.
     pub column_format: Vec<ColumnFormat>,
-    /// `$104 list_start_offset` — the ordinal this list, or this item, counts
-    /// from.
+    /// `$104 list_start_offset`: the ordinal this list, or this item, counts from.
     pub list_start: Option<u32>,
 }
 
 /// One column-geometry entry of a table's `column_format`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ColumnFormat {
-    /// The column's geometry properties, in KFX terms — in practice
-    /// a `width` and its sizing box.
+    /// The column's geometry properties in KFX terms, a `width` and its sizing box.
     pub fields: Vec<(u64, crate::formats::kfx::style_schema::KfxValue)>,
     /// `$118 column_span` — how many columns this entry describes.
     pub span: Option<u32>,
@@ -178,27 +156,17 @@ pub struct SpanStart {
     pub node_id: Option<NodeId>,
     /// Semantic attributes (generic map).
     pub semantics: HashMap<SemanticTarget, String>,
-    /// Byte offset in parent text (for reconstruction).
-    /// For import: populated from KFX style_event.
-    /// For export: calculated during tokens_to_ion.
+    /// Offset into the parent's text, in characters.
     pub offset: usize,
-    /// Length in bytes.
-    /// For import: populated from KFX style_event.
-    /// For export: calculated during tokens_to_ion.
+    /// Length, in characters.
     pub length: usize,
-    /// KFX style symbol ID (for export).
-    /// Populated during ir_to_tokens from the node's registered style.
+    /// KFX style symbol ID, set on export from the node's registered style.
     pub style_symbol: Option<u64>,
-    /// Pre-transformed KFX attributes (field_id, value_string).
-    /// Populated during export by schema.export_attributes().
+    /// Pre-transformed KFX attributes (field_id, value_string), set on export.
     pub kfx_attrs: Vec<(u64, String)>,
-    /// Ruby annotation text resolved from a `ruby_name`+`ruby_id` style_event
-    /// (import only; `role` is `Role::Ruby` when set). The IR builder appends a
-    /// `Role::RubyText` child carrying this text when the Ruby span closes.
+    /// Ruby text a `ruby_name` + `ruby_id` style_event resolves to (import only).
     pub ruby_annotation: Option<String>,
-    /// Per-sub-run ruby pairs from a `ruby_id_list` style_event
-    /// (import only): `(sub_offset, sub_length, annotation)` relative to the
-    /// event's own offset.
+    /// `ruby_id_list` pairs (import only): `(sub_offset, sub_length, annotation)`, event-relative.
     pub ruby_pairs: Vec<(usize, usize, String)>,
 }
 

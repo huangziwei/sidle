@@ -282,8 +282,9 @@ fn build_kfx_container(
 
     // 1e. Register resource paths and create short names
     let asset_paths: Vec<_> = book.list_assets().to_vec();
+    let silent_fonts = fonts_drawing_nothing(book);
     for asset_path in &asset_paths {
-        if is_media_asset(asset_path) {
+        if is_media_asset(asset_path) && !silent_fonts.contains(asset_path) {
             let href = asset_path.to_string_lossy().to_string();
             ctx.resource_registry.register(&href, &mut ctx.symbols);
             // Create and intern the short name (e.g., "e0")
@@ -330,7 +331,7 @@ fn build_kfx_container(
     ));
 
     // Offering the publisher's typefaces is a metadata claim, settled first
-    ctx.has_publisher_fonts = has_publisher_fonts(book);
+    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
 
     // 2b. Book metadata fragment ($490) - contains categorised_metadata
     fragments.push(build_book_metadata_fragment(book, &container_id, &ctx));
@@ -467,7 +468,7 @@ fn build_kfx_container(
     let bundle_paths: Vec<std::path::PathBuf> = asset_paths
         .iter()
         .filter(|p| {
-            if !is_media_asset(p) {
+            if !is_media_asset(p) || silent_fonts.contains(*p) {
                 return false;
             }
             if is_font_asset(p)
@@ -776,14 +777,37 @@ fn build_metadata_fragment(meta: &crate::model::Metadata, ctx: &ExportContext) -
     KfxFragment::nameless(KfxSymbol::Metadata, metadata)
 }
 
-/// Build the book metadata fragment ($490) — categorised_metadata, mapped from
-/// IR metadata by the schema in `kfx/metadata.rs`. Also answers whether the book
-/// ships a typeface of its own AND references it.
-fn has_publisher_fonts(book: &mut Book) -> bool {
+/// Whether the book ships a typeface of its own, outside `silent`, AND
+/// references it.
+fn has_publisher_fonts(book: &mut Book, silent: &HashSet<std::path::PathBuf>) -> bool {
     if book.font_faces().is_empty() {
         return false;
     }
-    book.list_assets().iter().any(|p| is_font_asset(p))
+    book.list_assets()
+        .iter()
+        .any(|p| is_font_asset(p) && !silent.contains(p))
+}
+
+/// The book's font assets a Kindle draws nothing from
+/// ([`device_glyphs::draws_from`](crate::formats::kfx::device_glyphs::draws_from)),
+/// which the export leaves out with the `font` entities naming them.
+fn fonts_drawing_nothing(book: &mut Book) -> HashSet<std::path::PathBuf> {
+    let fonts: Vec<std::path::PathBuf> = book
+        .list_assets()
+        .iter()
+        .filter(|p| is_font_asset(p))
+        .cloned()
+        .collect();
+    let loaded = book.load_assets(&fonts);
+    fonts
+        .into_iter()
+        .zip(loaded)
+        .filter(|(_, data)| {
+            data.as_ref()
+                .is_ok_and(|d| !crate::formats::kfx::device_glyphs::draws_from(d))
+        })
+        .map(|(path, _)| path)
+        .collect()
 }
 
 fn build_book_metadata_fragment(
@@ -3685,7 +3709,8 @@ fn image_fxl_to_kfx(
         ContentFacts::default(),
     ));
     // 2. book_metadata ($490) — reuse the reflowable builder (reads Book metadata)
-    ctx.has_publisher_fonts = has_publisher_fonts(book);
+    let silent_fonts = fonts_drawing_nothing(book);
+    ctx.has_publisher_fonts = has_publisher_fonts(book, &silent_fonts);
     ctx.fixed_layout_book = true;
     ctx.double_page_spread = any_spread;
     ctx.publisher_panels = units
@@ -6169,6 +6194,60 @@ mod tests {
         let mut kfx = std::io::Cursor::new(Vec::new());
         book.export(crate::Format::Kfx, &mut kfx).unwrap();
         crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn a_font_a_kindle_draws_nothing_from_stays_out_of_the_book() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut put = |name: &str, data: &[u8]| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(data).unwrap();
+        };
+        put("mimetype", b"application/epub+zip");
+        put(
+            "META-INF/container.xml",
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        );
+        put(
+            "content.opf",
+            br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:uuid:0c9e8b7a-6d5c-4b3a-9f8e-7d6c5b4a3f2e</dc:identifier><dc:title>Fonts</dc:title><dc:language>en</dc:language></metadata><manifest><item id="c" href="c.xhtml" media-type="application/xhtml+xml"/><item id="s" href="s.css" media-type="text/css"/><item id="f1" href="colour.ttf" media-type="font/ttf"/><item id="f2" href="outline.ttf" media-type="font/ttf"/></manifest><spine><itemref idref="c"/></spine></package>"#,
+        );
+        put(
+            "s.css",
+            b"@font-face { font-family: Colour; src: url(colour.ttf); }\n@font-face { font-family: Outline; src: url(outline.ttf); }\np { font-family: Colour, Outline; }\n",
+        );
+        put(
+            "c.xhtml",
+            br#"<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>c</title><link rel="stylesheet" type="text/css" href="s.css"/></head><body><p>Text.</p></body></html>"#,
+        );
+        put("colour.ttf", &crate::font::tests::color_face(16));
+        put("outline.ttf", &crate::font::tests::face_covering(&['T']));
+        let epub = zip.finish().unwrap().into_inner();
+
+        let mut book = crate::Book::from_bytes(&epub, crate::Format::Epub).unwrap();
+        let mut kfx = std::io::Cursor::new(Vec::new());
+        book.export(crate::Format::Kfx, &mut kfx).unwrap();
+        let data = crate::formats::kfx::loader::load(&kfx.into_inner()).unwrap();
+
+        assert_eq!(data.font_locations.len(), 1, "one bcRawFont");
+        let families: Vec<&str> = data
+            .by_type
+            .get(&(KfxSymbol::Font as u64))
+            .into_iter()
+            .flat_map(|fonts| fonts.values())
+            .filter_map(|font| match font {
+                IonValue::Struct(fields) => fields.iter().find_map(|(id, v)| match v {
+                    IonValue::String(family) if *id == KfxSymbol::FontFamily as u64 => {
+                        Some(family.as_str())
+                    }
+                    _ => None,
+                }),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(families, ["Outline"]);
     }
 
     #[test]
